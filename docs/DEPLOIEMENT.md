@@ -42,11 +42,18 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
 curl -s https://$DOMAINE/api/sante        # {"etat":"ok"}
 ```
 
-## Mettre à jour
+## Déploiement automatique
+
+Un push sur `main` lance `.github/workflows/ci-cd.yml` : tests de l'API, build du frontend, puis déploiement si tout passe. Une pull request est testée mais jamais déployée.
+
+Le déploiement se connecte au serveur avec une clé SSH dédiée, limitée dans `~/.ssh/authorized_keys` à la seule commande `deploiement/deployer.sh`. Le script sauvegarde la base, passe au commit testé, reconstruit les conteneurs et vérifie que l'application répond.
+
+Secrets du dépôt GitHub : `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_HOST`, `DEPLOY_USER`.
+
+## Mettre à jour à la main
 
 ```bash
-cd /opt/ederg && git pull
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+cd /opt/ederg && ./deploiement/deployer.sh
 ```
 
 Les migrations de la base s'appliquent au démarrage de l'API.
