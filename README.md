@@ -104,3 +104,7 @@ Le « Rapport d'Activité Distributeur Détaillé » de Canal+ s'importe depuis 
 3. Import du rapport journalier, rapprochement sur le numéro de carte (`NUMCARTE`), stock par DA, écarts — **fait**
 4. Commandes d'approvisionnement, scan sur téléphone, validation — **fait**
 5. Tableau de bord, alertes de stock bas, exports Excel — **fait**
+
+## Intégration et déploiement continus
+
+Chaque push et chaque pull request lancent les tests de l'API et le build du frontend (`.github/workflows/ci-cd.yml`). Un push sur `main` qui passe est déployé automatiquement en production. Détails dans [docs/DEPLOIEMENT.md](docs/DEPLOIEMENT.md).
