@@ -21,6 +21,8 @@ services:
       - web
     environment:
       DOMAINE: ${DOMAINE:?Renseignez DOMAINE dans .env}
+      # Sans alias, un nom factice en HTTP : aucun certificat n'est demandé pour lui.
+      DOMAINES_ALIAS: ${DOMAINES_ALIAS:-http://alias.invalid}
     ports:
       - "80:80"
       - "443:443"

@@ -32,6 +32,7 @@ Remplir `.env` :
 | `JWT_SECRET` | `python3 -c "import secrets;print(secrets.token_urlsafe(48))"` |
 | `ADMIN_PASSWORD` | mot de passe initial de l'administrateur, à changer à la première connexion |
 | `DOMAINE` | nom du site, sans `https://` |
+| `DOMAINES_ALIAS` | facultatif : autres noms qui redirigent vers `DOMAINE`, séparés par une virgule |
 
 Le nom `DOMAINE` doit déjà pointer vers l'adresse du serveur, sinon le certificat ne peut pas être délivré.
 

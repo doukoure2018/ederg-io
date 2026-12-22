@@ -3,3 +3,8 @@
 	header Strict-Transport-Security "max-age=31536000"
 	reverse_proxy web:80
 }
+
+# Autres noms du site : ils renvoient vers le nom principal.
+{$DOMAINES_ALIAS} {
+	redir https://{$DOMAINE}{uri} permanent
+}
