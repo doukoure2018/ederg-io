@@ -1,0 +1,262 @@
+import enum
+from datetime import date, datetime, timezone
+from decimal import Decimal
+
+from sqlalchemy import JSON, UniqueConstraint, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.database import Base
+
+
+def maintenant() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Role(str, enum.Enum):
+    ADMIN = "ADMIN"
+    LOGISTIQUE = "LOGISTIQUE"
+    SUIVI_ENTREPOT = "SUIVI_ENTREPOT"
+
+
+class Utilisateur(Base):
+    __tablename__ = "utilisateurs"
+    __table_args__ = (
+        CheckConstraint("role IN ('ADMIN', 'LOGISTIQUE', 'SUIVI_ENTREPOT')", name="ck_utilisateurs_role"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    identifiant: Mapped[str] = mapped_column(String(50), unique=True)
+    nom: Mapped[str] = mapped_column(String(120))
+    telephone: Mapped[str | None] = mapped_column(String(30))
+    role: Mapped[str] = mapped_column(String(20))
+    mot_de_passe_hash: Mapped[str] = mapped_column(String(255))
+    actif: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    doit_changer_mot_de_passe: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Incrémentée à chaque changement de mot de passe : invalide les jetons d'accès déjà émis.
+    version_jeton: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    echecs_connexion: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    verrouille_jusqua: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    derniere_connexion: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
+    modifie_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant, onupdate=maintenant)
+    cree_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
+
+
+class JetonRafraichissement(Base):
+    """Session longue : seul le hachage du jeton est conservé, et il change à chaque usage."""
+
+    __tablename__ = "jetons_rafraichissement"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    utilisateur_id: Mapped[int] = mapped_column(ForeignKey("utilisateurs.id", ondelete="CASCADE"), index=True)
+    jeton_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expire_le: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoque_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
+    appareil: Mapped[str | None] = mapped_column(String(255))
+
+
+class JournalAction(Base):
+    """Trace des actions sensibles (qui a créé, modifié ou réinitialisé quel compte)."""
+
+    __tablename__ = "journal_actions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant, index=True)
+    acteur_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
+    action: Mapped[str] = mapped_column(String(50))
+    cible_type: Mapped[str | None] = mapped_column(String(50))
+    cible_id: Mapped[int | None] = mapped_column(Integer)
+    details: Mapped[dict | None] = mapped_column(JSON)
+
+
+class Entrepot(Base):
+    __tablename__ = "entrepots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nom: Mapped[str] = mapped_column(String(120), unique=True)
+    localite: Mapped[str | None] = mapped_column(String(80))
+    actif: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
+
+
+class PointDeVente(Base):
+    """Point de vente (DA). `numero` est le NUMDIST de Canal+ : la clé du rapprochement avec le rapport."""
+
+    __tablename__ = "points_de_vente"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    numero: Mapped[str | None] = mapped_column(String(20), unique=True)
+    nom: Mapped[str] = mapped_column(String(150))
+    localite: Mapped[str | None] = mapped_column(String(80))
+    actif: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
+    modifie_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant, onupdate=maintenant)
+
+
+class EtatDecodeur(str, enum.Enum):
+    EN_ENTREPOT = "EN_ENTREPOT"
+    RESERVE = "RESERVE"  # scanné pour une commande, en attente de validation
+    CHEZ_PDV = "CHEZ_PDV"
+    VENDU = "VENDU"
+    RETIRE = "RETIRE"  # sorti du stock à la main (erreur de saisie, casse, perte)
+
+
+class Decodeur(Base):
+    __tablename__ = "decodeurs"
+    __table_args__ = (
+        CheckConstraint(
+            "etat IN ('EN_ENTREPOT', 'RESERVE', 'CHEZ_PDV', 'VENDU', 'RETIRE')", name="ck_decodeurs_etat"
+        ),
+        Index("ix_decodeurs_entrepot_etat", "entrepot_id", "etat"),
+        Index("ix_decodeurs_pdv_etat", "pdv_id", "etat"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Numéro lu sur le code-barres à l'entrée en entrepôt.
+    numero: Mapped[str] = mapped_column(String(30), unique=True)
+    # Second numéro facultatif : le rapport Canal+ peut désigner le décodeur par l'un ou l'autre.
+    numero_carte: Mapped[str | None] = mapped_column(String(30), unique=True)
+    etat: Mapped[str] = mapped_column(String(20), default=EtatDecodeur.EN_ENTREPOT.value)
+    entrepot_id: Mapped[int | None] = mapped_column(ForeignKey("entrepots.id"))
+    pdv_id: Mapped[int | None] = mapped_column(ForeignKey("points_de_vente.id"))
+    cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
+    modifie_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant, onupdate=maintenant)
+
+
+class MouvementStock(Base):
+    """Journal en ajout seul : chaque changement de lieu ou d'état d'un décodeur y laisse une ligne."""
+
+    __tablename__ = "mouvements_stock"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant, index=True)
+    decodeur_id: Mapped[int] = mapped_column(ForeignKey("decodeurs.id", ondelete="CASCADE"), index=True)
+    type: Mapped[str] = mapped_column(String(20))  # ENTREE | RETRAIT | TRANSFERT | VENTE | ANNULATION_VENTE
+    entrepot_id: Mapped[int | None] = mapped_column(ForeignKey("entrepots.id"))
+    pdv_id: Mapped[int | None] = mapped_column(ForeignKey("points_de_vente.id"))
+    acteur_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
+    commentaire: Mapped[str | None] = mapped_column(String(255))
+
+
+class ImportRapport(Base):
+    """Un rapport journalier Canal+ importé. Un seul import ACTIF par période."""
+
+    __tablename__ = "imports_rapport"
+    __table_args__ = (
+        Index(
+            "uq_imports_rapport_periode_active",
+            "date_debut",
+            "date_fin",
+            unique=True,
+            postgresql_where=text("statut = 'ACTIF'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    date_debut: Mapped[date] = mapped_column(Date)
+    date_fin: Mapped[date] = mapped_column(Date)
+    distributeur: Mapped[str | None] = mapped_column(String(20))
+    nom_fichier: Mapped[str | None] = mapped_column(String(255))
+    empreinte: Mapped[str] = mapped_column(String(64))
+    nb_lignes: Mapped[int] = mapped_column(Integer, default=0)
+    nb_recrutements: Mapped[int] = mapped_column(Integer, default=0)
+    nb_rapproches: Mapped[int] = mapped_column(Integer, default=0)
+    nb_ecarts: Mapped[int] = mapped_column(Integer, default=0)
+    mouvements: Mapped[dict | None] = mapped_column(JSON)  # nombre de lignes par code mouvement
+    statut: Mapped[str] = mapped_column(String(12), default="ACTIF")  # ACTIF | REMPLACE | ANNULE
+    importe_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
+    importe_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
+    cloture_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RapportLigne(Base):
+    """Ligne brute du rapport, conservée entière pour pouvoir recalculer ou bâtir d'autres statistiques."""
+
+    __tablename__ = "rapport_lignes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    import_id: Mapped[int] = mapped_column(ForeignKey("imports_rapport.id", ondelete="CASCADE"), index=True)
+    no_ligne: Mapped[int] = mapped_column(Integer)
+    groupe: Mapped[str | None] = mapped_column(String(80))
+    numdist: Mapped[str] = mapped_column(String(20), index=True)
+    nomdist: Mapped[str | None] = mapped_column(String(150))
+    numabo: Mapped[str | None] = mapped_column(String(30))
+    date_mouvement: Mapped[datetime | None] = mapped_column(DateTime)
+    cmouvmt: Mapped[str] = mapped_column(String(20))
+    carticle: Mapped[str | None] = mapped_column(String(30))
+    larticle: Mapped[str | None] = mapped_column(String(150))
+    montant_ttc: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    numcarte: Mapped[str | None] = mapped_column(String(30))
+    donnees: Mapped[dict] = mapped_column(JSON)
+
+
+class Recrutement(Base):
+    """Un nouvel abonné du rapport = un décodeur sorti du réseau. Porte le résultat du rapprochement."""
+
+    __tablename__ = "recrutements"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    import_id: Mapped[int] = mapped_column(ForeignKey("imports_rapport.id", ondelete="CASCADE"), index=True)
+    numdist: Mapped[str] = mapped_column(String(20))
+    nomdist: Mapped[str | None] = mapped_column(String(150))
+    pdv_id: Mapped[int | None] = mapped_column(ForeignKey("points_de_vente.id"))
+    numabo: Mapped[str] = mapped_column(String(30))
+    numcarte: Mapped[str] = mapped_column(String(30), index=True)
+    article: Mapped[str | None] = mapped_column(String(150))
+    date_vente: Mapped[datetime | None] = mapped_column(DateTime)
+    decodeur_id: Mapped[int | None] = mapped_column(ForeignKey("decodeurs.id", ondelete="SET NULL"))
+    # Vrai si cet import a fait passer le décodeur à VENDU : c'est ce qu'une annulation doit défaire.
+    stock_modifie: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    ecart: Mapped[str | None] = mapped_column(String(30), index=True)
+    traite_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    traite_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
+    note: Mapped[str | None] = mapped_column(String(255))
+
+
+class Commande(Base):
+    """Approvisionnement d'un point de vente : créé par la logistique, préparé au scan, puis validé."""
+
+    __tablename__ = "commandes"
+    __table_args__ = (
+        CheckConstraint(
+            "statut IN ('A_PREPARER', 'PREPAREE', 'VALIDEE', 'REJETEE', 'ANNULEE')", name="ck_commandes_statut"
+        ),
+        CheckConstraint("quantite > 0", name="ck_commandes_quantite"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pdv_id: Mapped[int] = mapped_column(ForeignKey("points_de_vente.id"), index=True)
+    entrepot_id: Mapped[int] = mapped_column(ForeignKey("entrepots.id"))
+    quantite: Mapped[int] = mapped_column(Integer)
+    statut: Mapped[str] = mapped_column(String(12), default="A_PREPARER", index=True)
+    commentaire: Mapped[str | None] = mapped_column(String(255))
+    motif: Mapped[str | None] = mapped_column(String(255))  # raison du rejet ou de l'annulation
+    cree_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
+    cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
+    prepare_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
+    prepare_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cloture_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
+    cloture_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CommandeDecodeur(Base):
+    """Décodeur scanné pour une commande."""
+
+    __tablename__ = "commande_decodeurs"
+    __table_args__ = (UniqueConstraint("commande_id", "decodeur_id", name="uq_commande_decodeurs"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    commande_id: Mapped[int] = mapped_column(ForeignKey("commandes.id", ondelete="CASCADE"), index=True)
+    decodeur_id: Mapped[int] = mapped_column(ForeignKey("decodeurs.id", ondelete="CASCADE"), index=True)
+    scanne_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
+    scanne_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
+
+
+class Parametre(Base):
+    """Réglage modifiable depuis l'application (seuils d'alerte)."""
+
+    __tablename__ = "parametres"
+
+    cle: Mapped[str] = mapped_column(String(50), primary_key=True)
+    valeur: Mapped[str] = mapped_column(String(255))

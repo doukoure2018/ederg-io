@@ -1,0 +1,13 @@
+{
+  "name": "EDERG Stock",
+  "short_name": "EDERG Stock",
+  "description": "Suivi du stock de décodeurs",
+  "lang": "fr",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f5f1",
+  "theme_color": "#0f3d3e",
+  "icons": [
+    { "src": "/icone.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

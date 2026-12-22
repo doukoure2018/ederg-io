@@ -1,0 +1,310 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
+import { api, formatNombre, jour, messageErreur, type TableauDeBord as Donnees } from '../api'
+import { useAuth } from '../auth'
+import BoutonExport from './BoutonExport'
+import Modale from './Modale'
+
+const PERIODES = [7, 30, 90]
+
+export default function TableauDeBord() {
+  const { utilisateur } = useAuth()
+  const [jours, setJours] = useState(30)
+  const [donnees, setDonnees] = useState<Donnees | null>(null)
+  const [erreur, setErreur] = useState('')
+  const [reglage, setReglage] = useState(false)
+
+  const charger = useCallback(async () => {
+    try {
+      setDonnees(await api<Donnees>(`/api/tableau-de-bord?jours=${jours}`))
+      setErreur('')
+    } catch (e) {
+      setErreur(messageErreur(e))
+    }
+  }, [jours])
+
+  useEffect(() => {
+    charger()
+  }, [charger])
+
+  if (!donnees) {
+    return (
+      <>
+        <h1>Bonjour, {utilisateur?.nom}</h1>
+        {erreur ? (
+          <p className="alerte" role="alert">
+            {erreur}{' '}
+            <button className="lien" onClick={charger}>
+              Réessayer
+            </button>
+          </p>
+        ) : (
+          <p className="muet">Chargement…</p>
+        )}
+      </>
+    )
+  }
+
+  const { stock, a_faire: aFaire, seuils } = donnees
+  const debut = new Date(Date.now() - jours * 86400000).toISOString().slice(0, 10)
+
+  return (
+    <>
+      <h1>Bonjour, {utilisateur?.nom}</h1>
+
+      <div className="section-titre">
+        <h2>À faire</h2>
+      </div>
+      <div className="grille">
+        <Tuile
+          vers="/rapports"
+          libelle="Dernier rapport importé"
+          valeur={aFaire.dernier_rapport ? jour(aFaire.dernier_rapport) : 'Aucun'}
+          attention={aFaire.jours_sans_rapport > 0}
+          detail={
+            aFaire.jours_sans_rapport > 0
+              ? `${aFaire.jours_sans_rapport} jour${aFaire.jours_sans_rapport > 1 ? 's' : ''} de retard`
+              : undefined
+          }
+        />
+        <Tuile vers="/commandes" libelle="Commandes à valider" valeur={aFaire.commandes_a_valider} attention={aFaire.commandes_a_valider > 0} />
+        <Tuile vers="/commandes" libelle="Commandes en préparation" valeur={aFaire.commandes_a_preparer} />
+        <Tuile vers="/ecarts" libelle="Écarts à traiter" valeur={aFaire.ecarts_a_traiter} attention={aFaire.ecarts_a_traiter > 0} />
+      </div>
+
+      <div className="section-titre">
+        <h2>Stock de décodeurs</h2>
+      </div>
+      <div className="grille">
+        <Tuile vers="/entrepots" libelle="Disponibles en entrepôt" valeur={stock.en_entrepot} />
+        <Tuile vers="/commandes" libelle="Réservés pour une commande" valeur={stock.reserves} />
+        <Tuile vers="/points-de-vente" libelle="Chez les points de vente" valeur={stock.chez_pdv} />
+        <Tuile libelle="Vendus (rapprochés)" valeur={stock.vendus} />
+      </div>
+
+      <div className="section-titre">
+        <h2>Stock bas</h2>
+        <button className="bouton discret petit" onClick={() => setReglage(true)}>
+          Régler les seuils
+        </button>
+      </div>
+      <p className="muet petit-texte">
+        Points de vente déjà servis dont le stock est de {seuils.seuil_pdv} décodeur{seuils.seuil_pdv > 1 ? 's' : ''} ou
+        moins, et entrepôts à {seuils.seuil_entrepot} ou moins.
+      </p>
+      {donnees.entrepots_stock_bas.map((e) => (
+        <p key={e.id} className="alerte ambre">
+          Entrepôt <Link to={`/entrepots/${e.id}`}>{e.nom}</Link> : {formatNombre.format(e.en_stock)} décodeur
+          {e.en_stock > 1 ? 's' : ''} disponible{e.en_stock > 1 ? 's' : ''}.
+        </p>
+      ))}
+      {donnees.pdvs_stock_bas.length === 0 ? (
+        <p className="muet">Aucun point de vente sous le seuil.</p>
+      ) : (
+        <div className="tableau-defilant">
+          <table className="tableau">
+            <thead>
+              <tr>
+                <th>Point de vente</th>
+                <th>Localité</th>
+                <th className="nombre">Stock</th>
+                <th className="nombre">Ventes sur {jours} j</th>
+                <th>Commande</th>
+              </tr>
+            </thead>
+            <tbody>
+              {donnees.pdvs_stock_bas.map((p) => (
+                <tr key={p.id}>
+                  <td data-libelle="Nom">
+                    <Link to={`/points-de-vente/${p.id}`}>{p.nom}</Link>
+                    {p.numero && <div className="muet petit-texte">N° {p.numero}</div>}
+                  </td>
+                  <td data-libelle="Localité">{p.localite ?? '—'}</td>
+                  <td data-libelle="Stock" className="nombre">
+                    {p.stock === 0 ? <span className="pastille rouge">0</span> : p.stock}
+                  </td>
+                  <td data-libelle={`Ventes sur ${jours} j`} className="nombre">
+                    {p.ventes_periode}
+                  </td>
+                  <td data-libelle="Commande">
+                    {p.commande_en_cours ? <span className="pastille vert">En cours</span> : <span className="muet">Aucune</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="section-titre">
+        <h2>Activité du réseau</h2>
+        <div className="rangee">
+          <select aria-label="Période" value={jours} onChange={(e) => setJours(Number(e.target.value))} style={{ width: 'auto' }}>
+            {PERIODES.map((p) => (
+              <option key={p} value={p}>
+                {p} derniers jours
+              </option>
+            ))}
+          </select>
+          <BoutonExport chemin={`/api/exports/activite?debut=${debut}`} />
+        </div>
+      </div>
+      {donnees.activite.length === 0 ? (
+        <p className="muet">Aucun rapport importé sur cette période.</p>
+      ) : (
+        <>
+          <div className="tableau-defilant">
+            <table className="tableau">
+              <thead>
+                <tr>
+                  <th>Rapport du</th>
+                  <th className="nombre">Recrutements</th>
+                  <th className="nombre">Réabonnements</th>
+                  <th className="nombre">Écarts</th>
+                </tr>
+              </thead>
+              <tbody>
+                {donnees.activite.slice(0, 10).map((a) => (
+                  <tr key={a.import_id}>
+                    <td data-libelle="Nom">
+                      <Link to={`/rapports/${a.import_id}`}>{jour(a.jour)}</Link>
+                    </td>
+                    <td data-libelle="Recrutements" className="nombre">
+                      {formatNombre.format(a.recrutements)}
+                    </td>
+                    <td data-libelle="Réabonnements" className="nombre">
+                      {formatNombre.format(a.reabonnements)}
+                    </td>
+                    <td data-libelle="Écarts" className="nombre">
+                      {formatNombre.format(a.ecarts)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {donnees.activite.length > 10 && (
+            <p className="muet petit-texte">Les 10 rapports les plus récents sur {donnees.activite.length}.</p>
+          )}
+
+          <h3>Points de vente les plus actifs</h3>
+          <div className="tableau-defilant">
+            <table className="tableau">
+              <thead>
+                <tr>
+                  <th>Point de vente</th>
+                  <th className="nombre">Recrutements</th>
+                  <th className="nombre">Réabonnements</th>
+                  <th className="nombre">Montant TTC (GNF)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {donnees.meilleurs_pdvs.map((p) => (
+                  <tr key={p.numdist}>
+                    <td data-libelle="Nom">
+                      {p.pdv_id ? <Link to={`/points-de-vente/${p.pdv_id}`}>{p.nom}</Link> : <strong>{p.nom}</strong>}
+                      <div className="muet petit-texte">
+                        N° {p.numdist}
+                        {!p.pdv_id && ' · absent de votre liste'}
+                      </div>
+                    </td>
+                    <td data-libelle="Recrutements" className="nombre">
+                      {formatNombre.format(p.recrutements)}
+                    </td>
+                    <td data-libelle="Réabonnements" className="nombre">
+                      {formatNombre.format(p.reabonnements)}
+                    </td>
+                    <td data-libelle="Montant TTC (GNF)" className="nombre">
+                      {formatNombre.format(Math.round(p.montant_ttc))}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {reglage && (
+        <ReglageSeuils
+          seuils={seuils}
+          onFermer={() => setReglage(false)}
+          onRegle={() => {
+            setReglage(false)
+            charger()
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+function Tuile(props: { libelle: string; valeur: number | string; vers?: string; attention?: boolean; detail?: string }) {
+  const contenu = (
+    <>
+      <span>{props.libelle}</span>
+      <strong>{typeof props.valeur === 'number' ? formatNombre.format(props.valeur) : props.valeur}</strong>
+      {props.detail && <span>{props.detail}</span>}
+    </>
+  )
+  const classe = props.attention ? 'tuile attention' : 'tuile'
+  return props.vers ? (
+    <Link to={props.vers} className={classe}>
+      {contenu}
+    </Link>
+  ) : (
+    <div className={classe}>{contenu}</div>
+  )
+}
+
+function ReglageSeuils(props: { seuils: Donnees['seuils']; onFermer: () => void; onRegle: () => void }) {
+  const [pdv, setPdv] = useState(String(props.seuils.seuil_pdv))
+  const [entrepot, setEntrepot] = useState(String(props.seuils.seuil_entrepot))
+  const [erreur, setErreur] = useState('')
+  const [envoi, setEnvoi] = useState(false)
+
+  async function soumettre(e: FormEvent) {
+    e.preventDefault()
+    setErreur('')
+    setEnvoi(true)
+    try {
+      await api('/api/parametres/seuils', {
+        method: 'PUT',
+        body: { seuil_pdv: Number(pdv), seuil_entrepot: Number(entrepot) },
+      })
+      props.onRegle()
+    } catch (err) {
+      setErreur(messageErreur(err))
+      setEnvoi(false)
+    }
+  }
+
+  return (
+    <Modale titre="Seuils d’alerte de stock" onFermer={props.onFermer}>
+      <form onSubmit={soumettre}>
+        <label className="champ">
+          Point de vente : alerte à partir de
+          <input type="number" inputMode="numeric" min={0} max={1000} value={pdv} onChange={(e) => setPdv(e.target.value)} required autoFocus />
+          <span className="aide">Un point de vente est signalé quand il lui reste ce nombre de décodeurs ou moins.</span>
+        </label>
+        <label className="champ">
+          Entrepôt : alerte à partir de
+          <input type="number" inputMode="numeric" min={0} max={100000} value={entrepot} onChange={(e) => setEntrepot(e.target.value)} required />
+        </label>
+        {erreur && (
+          <p className="alerte" role="alert">
+            {erreur}
+          </p>
+        )}
+        <div className="modale-actions">
+          <button type="button" className="bouton discret" onClick={props.onFermer}>
+            Annuler
+          </button>
+          <button className="bouton principal" disabled={envoi}>
+            {envoi ? 'Enregistrement…' : 'Enregistrer'}
+          </button>
+        </div>
+      </form>
+    </Modale>
+  )
+}

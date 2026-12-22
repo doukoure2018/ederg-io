@@ -1,0 +1,429 @@
+import re
+from datetime import date, datetime
+from typing import Annotated
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+from app.models import Role
+
+_IDENTIFIANT = re.compile(r"^[a-z0-9][a-z0-9._-]{2,49}$")
+
+
+def _normaliser_identifiant(v: str) -> str:
+    v = v.strip().lower()
+    if not _IDENTIFIANT.match(v):
+        raise ValueError(
+            "L'identifiant doit contenir 3 à 50 caractères : lettres sans accent, chiffres, point, tiret."
+        )
+    return v
+
+
+def _nettoyer(v: str) -> str:
+    return " ".join(v.split())
+
+
+def _nettoyer_optionnel(v: str | None) -> str | None:
+    v = _nettoyer(v) if v else ""
+    return v or None
+
+
+Identifiant = Annotated[str, AfterValidator(_normaliser_identifiant)]
+Nom = Annotated[str, AfterValidator(_nettoyer), Field(min_length=2, max_length=120)]
+Telephone = Annotated[str | None, AfterValidator(_nettoyer_optionnel), Field(max_length=30)]
+NouveauMotDePasse = Annotated[str, Field(min_length=8, max_length=128)]
+
+
+class UtilisateurLu(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    identifiant: str
+    nom: str
+    telephone: str | None
+    role: Role
+    actif: bool
+    doit_changer_mot_de_passe: bool
+    derniere_connexion: datetime | None
+    cree_le: datetime
+
+
+class UtilisateurCreation(BaseModel):
+    identifiant: Identifiant
+    nom: Nom
+    telephone: Telephone = None
+    role: Role
+
+
+class UtilisateurModification(BaseModel):
+    nom: Nom | None = None
+    telephone: Telephone = None
+    role: Role | None = None
+    actif: bool | None = None
+
+
+class UtilisateurAvecMotDePasse(BaseModel):
+    """Réponse à une création ou une réinitialisation : le mot de passe n'est montré qu'ici."""
+
+    utilisateur: UtilisateurLu
+    mot_de_passe_temporaire: str
+
+
+class Connexion(BaseModel):
+    identifiant: str = Field(max_length=100)
+    mot_de_passe: str = Field(max_length=128)
+
+
+class ChangementMotDePasse(BaseModel):
+    ancien: str = Field(max_length=128)
+    nouveau: NouveauMotDePasse
+
+
+class SessionLue(BaseModel):
+    jeton_acces: str
+    utilisateur: UtilisateurLu
+
+
+# --- Entrepôts, points de vente, stock -------------------------------------------------
+
+NomLieu = Annotated[str, AfterValidator(_nettoyer), Field(min_length=2, max_length=120)]
+
+
+def _localite(v: str | None) -> str | None:
+    v = _nettoyer(v).upper() if v else ""
+    return v or None
+
+
+Localite = Annotated[str | None, AfterValidator(_localite), Field(max_length=80)]
+
+
+def _numero_pdv(v: str | None) -> str | None:
+    v = "".join(v.split()) if v else ""
+    if not v:
+        return None
+    if not re.fullmatch(r"\d{3,10}", v):
+        raise ValueError("Le numéro du point de vente doit contenir 3 à 10 chiffres.")
+    return v
+
+
+NumeroPdv = Annotated[str | None, AfterValidator(_numero_pdv)]
+
+
+class EntrepotLu(BaseModel):
+    id: int
+    nom: str
+    localite: str | None
+    actif: bool
+    en_stock: int
+    reserves: int
+
+
+class EntrepotCreation(BaseModel):
+    nom: NomLieu
+    localite: Localite = None
+
+
+class EntrepotModification(BaseModel):
+    nom: NomLieu | None = None
+    localite: Localite = None
+    actif: bool | None = None
+
+
+class PdvLu(BaseModel):
+    id: int
+    numero: str | None
+    nom: str
+    localite: str | None
+    actif: bool
+    stock: int
+    vendus: int
+
+
+class PdvCreation(BaseModel):
+    numero: NumeroPdv = None
+    nom: NomLieu
+    localite: Localite = None
+
+
+class PdvModification(BaseModel):
+    numero: NumeroPdv = None
+    nom: NomLieu | None = None
+    localite: Localite = None
+    actif: bool | None = None
+
+
+class PdvLigne(BaseModel):
+    numero: str | None
+    nom: str
+    localite: str | None
+
+
+class PdvModifie(BaseModel):
+    numero: str
+    avant: PdvLigne
+    apres: PdvLigne
+
+
+class PdvAnomalie(BaseModel):
+    ligne: int
+    numero: str | None
+    nom: str | None
+    motif: str
+
+
+class PdvImportBilan(BaseModel):
+    simulation: bool
+    lignes_lues: int
+    nouveaux: list[PdvLigne]
+    modifies: list[PdvModifie]
+    inchanges: int
+    anomalies: list[PdvAnomalie]
+
+
+class LigneEntree(BaseModel):
+    numero: str = Field(max_length=60)
+    numero_carte: str | None = Field(default=None, max_length=60)
+
+
+class EntreeStock(BaseModel):
+    lignes: list[LigneEntree] = Field(min_length=1, max_length=5000)
+    commentaire: str | None = Field(default=None, max_length=255)
+    # Vrai : on contrôle sans rien enregistrer, pour montrer l'aperçu.
+    simulation: bool = False
+
+
+class RejetEntree(BaseModel):
+    ligne: int
+    numero: str
+    motif: str
+
+
+class EntreeBilan(BaseModel):
+    simulation: bool
+    acceptes: int
+    rejets: list[RejetEntree]
+
+
+class LieuCourt(BaseModel):
+    id: int
+    nom: str
+
+
+class DecodeurLu(BaseModel):
+    id: int
+    numero: str
+    numero_carte: str | None
+    etat: str
+    entrepot: LieuCourt | None
+    pdv: LieuCourt | None
+    cree_le: datetime
+    modifie_le: datetime
+
+
+class PageDecodeurs(BaseModel):
+    total: int
+    elements: list[DecodeurLu]
+
+
+class MouvementLu(BaseModel):
+    id: int
+    cree_le: datetime
+    type: str
+    entrepot: str | None
+    pdv: str | None
+    acteur: str | None
+    commentaire: str | None
+
+
+class Retrait(BaseModel):
+    motif: Annotated[str, AfterValidator(_nettoyer), Field(min_length=3, max_length=255)]
+
+
+# --- Rapport journalier ----------------------------------------------------------------
+
+
+class PdvInconnu(BaseModel):
+    numero: str
+    nom: str | None
+    lignes: int
+    recrutements: int
+
+
+class ImportRemplace(BaseModel):
+    id: int
+    nom_fichier: str | None
+    importe_le: datetime
+    identique: bool
+
+
+class ImportBilan(BaseModel):
+    simulation: bool
+    import_id: int | None
+    date_debut: date
+    date_fin: date
+    distributeur: str | None
+    lignes: int
+    mouvements: dict[str, int]
+    recrutements: int
+    rapproches: int
+    ecarts: dict[str, int]
+    pdvs_inconnus: list[PdvInconnu]
+    remplace: ImportRemplace | None
+
+
+class ImportLu(BaseModel):
+    id: int
+    date_debut: date
+    date_fin: date
+    distributeur: str | None
+    nom_fichier: str | None
+    nb_lignes: int
+    nb_recrutements: int
+    nb_rapproches: int
+    nb_ecarts: int
+    mouvements: dict[str, int] | None
+    statut: str
+    importe_par: str | None
+    importe_le: datetime
+
+
+class RecrutementLu(BaseModel):
+    id: int
+    import_id: int
+    date_rapport: date
+    numdist: str
+    nomdist: str | None
+    pdv: LieuCourt | None
+    numabo: str
+    numcarte: str
+    article: str | None
+    date_vente: datetime | None
+    decodeur_id: int | None
+    detenteur: str | None
+    ecart: str | None
+    traite_le: datetime | None
+    traite_par: str | None
+    note: str | None
+
+
+class TraitementEcart(BaseModel):
+    note: Annotated[str, AfterValidator(_nettoyer), Field(min_length=3, max_length=255)]
+
+
+# --- Commandes d'approvisionnement -----------------------------------------------------
+
+
+class CommandeCreation(BaseModel):
+    pdv_id: int
+    entrepot_id: int
+    quantite: int = Field(ge=1, le=500)
+    commentaire: Annotated[str | None, AfterValidator(_nettoyer_optionnel), Field(max_length=255)] = None
+
+
+class Scan(BaseModel):
+    numero: str = Field(max_length=60)
+
+
+class Motif(BaseModel):
+    motif: Annotated[str, AfterValidator(_nettoyer), Field(min_length=3, max_length=255)]
+
+
+class PdvCourt(BaseModel):
+    id: int
+    numero: str | None
+    nom: str
+    localite: str | None
+
+
+class DecodeurScanne(BaseModel):
+    id: int
+    numero: str
+    numero_carte: str | None
+    scanne_le: datetime
+    scanne_par: str | None
+
+
+class CommandeLue(BaseModel):
+    id: int
+    statut: str
+    quantite: int
+    scannes: int
+    pdv: PdvCourt
+    entrepot: LieuCourt
+    commentaire: str | None
+    motif: str | None
+    cree_par: str | None
+    cree_le: datetime
+    prepare_par: str | None
+    prepare_le: datetime | None
+    cloture_par: str | None
+    cloture_le: datetime | None
+    # Renseigné seulement sur le détail d'une commande.
+    decodeurs: list[DecodeurScanne] | None = None
+
+
+# --- Tableau de bord -------------------------------------------------------------------
+
+
+class Seuils(BaseModel):
+    # Un point de vente (ou un entrepôt) est en alerte quand son stock est inférieur ou égal au seuil.
+    seuil_pdv: int = Field(ge=0, le=1000)
+    seuil_entrepot: int = Field(ge=0, le=100000)
+
+
+class StockGlobal(BaseModel):
+    en_entrepot: int
+    reserves: int
+    chez_pdv: int
+    vendus: int
+
+
+class AFaire(BaseModel):
+    commandes_a_preparer: int
+    commandes_a_valider: int
+    ecarts_a_traiter: int
+    dernier_rapport: date | None
+    jours_sans_rapport: int
+
+
+class AlertePdv(BaseModel):
+    id: int
+    numero: str | None
+    nom: str
+    localite: str | None
+    stock: int
+    ventes_periode: int
+    commande_en_cours: bool
+
+
+class AlerteEntrepot(BaseModel):
+    id: int
+    nom: str
+    en_stock: int
+
+
+class JourActivite(BaseModel):
+    import_id: int
+    jour: date
+    recrutements: int
+    reabonnements: int
+    ecarts: int
+
+
+class ActivitePdv(BaseModel):
+    numdist: str
+    nom: str | None
+    pdv_id: int | None
+    recrutements: int
+    reabonnements: int
+    montant_ttc: float
+
+
+class TableauDeBord(BaseModel):
+    jours: int
+    seuils: Seuils
+    stock: StockGlobal
+    a_faire: AFaire
+    pdvs_stock_bas: list[AlertePdv]
+    entrepots_stock_bas: list[AlerteEntrepot]
+    activite: list[JourActivite]
+    meilleurs_pdvs: list[ActivitePdv]

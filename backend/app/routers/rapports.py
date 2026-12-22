@@ -1,0 +1,404 @@
+import hashlib
+from collections import Counter
+
+from fastapi import APIRouter, Form, UploadFile
+from sqlalchemy import delete, insert, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, aliased
+
+from app.deps import Db, Gestionnaire, erreur, journaliser
+from app.fichiers import lire_tableau
+from app.models import (
+    Decodeur,
+    EtatDecodeur,
+    ImportRapport,
+    MouvementStock,
+    PointDeVente,
+    RapportLigne,
+    Recrutement,
+    Utilisateur,
+    maintenant,
+)
+from app.rapport import RapportLu, analyser
+from app.schemas import (
+    ImportBilan,
+    ImportLu,
+    ImportRemplace,
+    LieuCourt,
+    PdvInconnu,
+    RecrutementLu,
+    TraitementEcart,
+)
+
+router = APIRouter(prefix="/api", tags=["rapport journalier"])
+
+CHEZ_PDV = EtatDecodeur.CHEZ_PDV.value
+VENDU = EtatDecodeur.VENDU.value
+
+
+def _periode(import_: ImportRapport | RapportLu) -> str:
+    debut, fin = import_.date_debut.strftime("%d/%m/%Y"), import_.date_fin.strftime("%d/%m/%Y")
+    return debut if debut == fin else f"{debut} au {fin}"
+
+
+def _defaire(db: Session, import_: ImportRapport, statut: str, acteur: Utilisateur) -> dict[tuple[str, str], Recrutement]:
+    """Annule les effets d'un import sur le stock. Retourne ses écarts déjà traités, pour les reporter."""
+    recrutements = db.scalars(select(Recrutement).where(Recrutement.import_id == import_.id)).all()
+    modifies = [r.decodeur_id for r in recrutements if r.stock_modifie and r.decodeur_id]
+    if modifies:
+        decodeurs = db.scalars(select(Decodeur).where(Decodeur.id.in_(modifies)).with_for_update())
+        for decodeur in decodeurs:
+            if decodeur.etat == VENDU:
+                decodeur.etat = CHEZ_PDV
+                db.add(
+                    MouvementStock(
+                        decodeur_id=decodeur.id,
+                        type="ANNULATION_VENTE",
+                        pdv_id=decodeur.pdv_id,
+                        acteur_id=acteur.id,
+                        commentaire=f"Rapport du {_periode(import_)} {'réimporté' if statut == 'REMPLACE' else 'annulé'}",
+                    )
+                )
+    traites = {(r.numabo, r.numcarte): r for r in recrutements if r.traite_le}
+    for recrutement in traites.values():
+        db.expunge(recrutement)
+    db.execute(delete(Recrutement).where(Recrutement.import_id == import_.id))
+    db.execute(delete(RapportLigne).where(RapportLigne.import_id == import_.id))
+    import_.statut = statut
+    import_.cloture_le = maintenant()
+    db.flush()
+    return traites
+
+
+def _rapprocher(db: Session, import_: ImportRapport, rapport: RapportLu, acteur: Utilisateur) -> list[Recrutement]:
+    """Confronte chaque recrutement au stock. Seul un décodeur détenu par un point de vente passe à VENDU."""
+    cartes = {r.numcarte for r in rapport.recrues if r.numcarte}
+    decodeurs: dict[str, Decodeur] = {}
+    if cartes:
+        requete = select(Decodeur).where(Decodeur.numero.in_(cartes) | Decodeur.numero_carte.in_(cartes))
+        for decodeur in db.scalars(requete.with_for_update()):
+            decodeurs[decodeur.numero] = decodeur
+            if decodeur.numero_carte:
+                decodeurs[decodeur.numero_carte] = decodeur
+    pdvs = {
+        p.numero: p
+        for p in db.scalars(select(PointDeVente).where(PointDeVente.numero.in_({r.numdist for r in rapport.recrues})))
+    }
+
+    resultats = []
+    for recrue in rapport.recrues:
+        pdv = pdvs.get(recrue.numdist)
+        decodeur = decodeurs.get(recrue.numcarte)
+        ecart, stock_modifie = None, False
+        if decodeur is None:
+            ecart = "CARTE_INCONNUE"
+        elif decodeur.etat == CHEZ_PDV:
+            decodeur.etat = VENDU
+            stock_modifie = True
+            db.add(
+                MouvementStock(
+                    decodeur_id=decodeur.id,
+                    type="VENTE",
+                    pdv_id=decodeur.pdv_id,
+                    acteur_id=acteur.id,
+                    commentaire=f"Rapport du {_periode(import_)} — abonné {recrue.numabo}",
+                )
+            )
+            if pdv is None:
+                ecart = "PDV_INCONNU"
+            elif decodeur.pdv_id != pdv.id:
+                ecart = "PDV_DIFFERENT"
+        elif decodeur.etat == VENDU:
+            ecart = "DEJA_VENDU"
+        elif decodeur.etat == EtatDecodeur.RETIRE.value:
+            ecart = "RETIRE"
+        else:
+            ecart = "ENCORE_EN_ENTREPOT"
+        resultats.append(
+            Recrutement(
+                import_id=import_.id,
+                numdist=recrue.numdist,
+                nomdist=recrue.nomdist,
+                pdv_id=pdv.id if pdv else None,
+                numabo=recrue.numabo,
+                numcarte=recrue.numcarte,
+                article=recrue.article,
+                date_vente=recrue.date_vente,
+                decodeur_id=decodeur.id if decodeur else None,
+                stock_modifie=stock_modifie,
+                ecart=ecart,
+            )
+        )
+    db.add_all(resultats)
+    return resultats
+
+
+def _pdvs_inconnus(db: Session, rapport: RapportLu) -> list[PdvInconnu]:
+    lignes = Counter(ligne.numdist for ligne in rapport.lignes)
+    noms = {ligne.numdist: ligne.nomdist for ligne in rapport.lignes}
+    recrues = Counter(r.numdist for r in rapport.recrues)
+    connus = set(db.scalars(select(PointDeVente.numero).where(PointDeVente.numero.in_(lignes.keys()))))
+    return [
+        PdvInconnu(numero=n, nom=noms[n], lignes=lignes[n], recrutements=recrues.get(n, 0))
+        for n in sorted(lignes, key=lambda n: (-recrues.get(n, 0), -lignes[n]))
+        if n not in connus
+    ]
+
+
+@router.post("/rapports/import")
+async def importer(
+    fichier: UploadFile,
+    db: Db,
+    acteur: Gestionnaire,
+    simulation: bool = Form(True),
+    remplacer: bool = Form(False),
+) -> ImportBilan:
+    """Importe le rapport journalier. En simulation, tout est calculé puis défait : rien n'est écrit."""
+    tableau = await lire_tableau(fichier)
+    await fichier.seek(0)
+    empreinte = hashlib.sha256(await fichier.read()).hexdigest()
+    rapport = analyser(tableau)
+
+    actifs = db.scalars(
+        select(ImportRapport)
+        .where(
+            ImportRapport.statut == "ACTIF",
+            ImportRapport.date_debut <= rapport.date_fin,
+            ImportRapport.date_fin >= rapport.date_debut,
+        )
+        .with_for_update()
+    ).all()
+    ancien = next((a for a in actifs if (a.date_debut, a.date_fin) == (rapport.date_debut, rapport.date_fin)), None)
+    autres = [a for a in actifs if a is not ancien]
+    if autres:
+        raise erreur(
+            409,
+            "PERIODE_EN_CONFLIT",
+            f"Un rapport déjà importé couvre une partie de cette période ({_periode(autres[0])}). "
+            "Annulez-le d'abord, ou importez un rapport de la même période.",
+        )
+    if ancien and not simulation and not remplacer:
+        raise erreur(409, "DEJA_IMPORTE", f"Le rapport du {_periode(rapport)} est déjà importé.")
+
+    remplace = None
+    traites: dict[tuple[str, str], Recrutement] = {}
+    if ancien:
+        remplace = ImportRemplace(
+            id=ancien.id,
+            nom_fichier=ancien.nom_fichier,
+            importe_le=ancien.importe_le,
+            identique=ancien.empreinte == empreinte,
+        )
+        traites = _defaire(db, ancien, "REMPLACE", acteur)
+
+    import_ = ImportRapport(
+        date_debut=rapport.date_debut,
+        date_fin=rapport.date_fin,
+        distributeur=rapport.distributeur,
+        nom_fichier=(fichier.filename or "")[:255] or None,
+        empreinte=empreinte,
+        nb_lignes=len(rapport.lignes),
+        mouvements=rapport.mouvements,
+        importe_par_id=acteur.id,
+    )
+    db.add(import_)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise erreur(409, "DEJA_IMPORTE", "Ce rapport vient d'être importé par ailleurs. Rechargez la page.")
+
+    db.execute(
+        insert(RapportLigne),
+        [
+            {
+                "import_id": import_.id,
+                "no_ligne": ligne.no_ligne,
+                "groupe": ligne.groupe,
+                "numdist": ligne.numdist,
+                "nomdist": ligne.nomdist,
+                "numabo": ligne.numabo,
+                "date_mouvement": ligne.date_mouvement,
+                "cmouvmt": ligne.cmouvmt,
+                "carticle": ligne.carticle,
+                "larticle": ligne.larticle,
+                "montant_ttc": ligne.montant_ttc,
+                "numcarte": ligne.numcarte,
+                "donnees": ligne.donnees,
+            }
+            for ligne in rapport.lignes
+        ],
+    )
+    recrutements = _rapprocher(db, import_, rapport, acteur)
+    for recrutement in recrutements:
+        # Un écart déjà expliqué reste expliqué après un réimport, s'il est toujours le même.
+        avant = traites.get((recrutement.numabo, recrutement.numcarte))
+        if avant and avant.ecart == recrutement.ecart:
+            recrutement.traite_le, recrutement.traite_par_id, recrutement.note = (
+                avant.traite_le,
+                avant.traite_par_id,
+                avant.note,
+            )
+
+    ecarts = Counter(r.ecart for r in recrutements if r.ecart)
+    import_.nb_recrutements = len(recrutements)
+    import_.nb_ecarts = sum(ecarts.values())
+    import_.nb_rapproches = len(recrutements) - import_.nb_ecarts
+    bilan = ImportBilan(
+        simulation=simulation,
+        import_id=None if simulation else import_.id,
+        date_debut=rapport.date_debut,
+        date_fin=rapport.date_fin,
+        distributeur=rapport.distributeur,
+        lignes=len(rapport.lignes),
+        mouvements=rapport.mouvements,
+        recrutements=len(recrutements),
+        rapproches=import_.nb_rapproches,
+        ecarts=dict(ecarts),
+        pdvs_inconnus=_pdvs_inconnus(db, rapport),
+        remplace=remplace,
+    )
+
+    if simulation:
+        db.rollback()
+    else:
+        journaliser(
+            db,
+            acteur,
+            "RAPPORT_IMPORTE",
+            import_,
+            {"periode": _periode(rapport), "lignes": bilan.lignes, "ecarts": import_.nb_ecarts, "remplace": bool(ancien)},
+        )
+        db.commit()
+    return bilan
+
+
+def _import_lu(import_: ImportRapport, auteur: str | None) -> ImportLu:
+    return ImportLu(
+        id=import_.id,
+        date_debut=import_.date_debut,
+        date_fin=import_.date_fin,
+        distributeur=import_.distributeur,
+        nom_fichier=import_.nom_fichier,
+        nb_lignes=import_.nb_lignes,
+        nb_recrutements=import_.nb_recrutements,
+        nb_rapproches=import_.nb_rapproches,
+        nb_ecarts=import_.nb_ecarts,
+        mouvements=import_.mouvements,
+        statut=import_.statut,
+        importe_par=auteur,
+        importe_le=import_.importe_le,
+    )
+
+
+@router.get("/rapports")
+def lister(db: Db, _: Gestionnaire, tous: bool = False) -> list[ImportLu]:
+    """Par défaut, seuls les imports en vigueur ; `tous` ajoute ceux remplacés ou annulés."""
+    requete = (
+        select(ImportRapport, Utilisateur.nom)
+        .outerjoin(Utilisateur, Utilisateur.id == ImportRapport.importe_par_id)
+        .order_by(ImportRapport.date_debut.desc(), ImportRapport.id.desc())
+        .limit(400)
+    )
+    if not tous:
+        requete = requete.where(ImportRapport.statut == "ACTIF")
+    return [_import_lu(i, auteur) for i, auteur in db.execute(requete)]
+
+
+def _trouver_import(db: Session, import_id: int, verrou: bool = False) -> ImportRapport:
+    import_ = db.get(ImportRapport, import_id, with_for_update=verrou)
+    if import_ is None:
+        raise erreur(404, "RAPPORT_INTROUVABLE", "Cet import n'existe pas.")
+    return import_
+
+
+@router.get("/rapports/{import_id}")
+def lire(import_id: int, db: Db, _: Gestionnaire) -> ImportLu:
+    import_ = _trouver_import(db, import_id)
+    auteur = db.scalar(select(Utilisateur.nom).where(Utilisateur.id == import_.importe_par_id))
+    return _import_lu(import_, auteur)
+
+
+@router.post("/rapports/{import_id}/annuler")
+def annuler(import_id: int, db: Db, acteur: Gestionnaire) -> ImportLu:
+    """Retire un rapport importé par erreur : les décodeurs qu'il avait vendus reviennent chez leur point de vente."""
+    import_ = _trouver_import(db, import_id, verrou=True)
+    if import_.statut != "ACTIF":
+        raise erreur(409, "RAPPORT_INACTIF", "Cet import n'est plus en vigueur.")
+    _defaire(db, import_, "ANNULE", acteur)
+    journaliser(db, acteur, "RAPPORT_ANNULE", import_, {"periode": _periode(import_)})
+    db.commit()
+    return _import_lu(import_, db.scalar(select(Utilisateur.nom).where(Utilisateur.id == import_.importe_par_id)))
+
+
+def _recrutements(db: Session, *filtres) -> list[RecrutementLu]:
+    vendeur = aliased(PointDeVente)
+    detenteur = aliased(PointDeVente)
+    lignes = db.execute(
+        select(Recrutement, ImportRapport.date_debut, vendeur.nom, detenteur.nom, Utilisateur.nom)
+        .join(ImportRapport, ImportRapport.id == Recrutement.import_id)
+        .outerjoin(vendeur, vendeur.id == Recrutement.pdv_id)
+        .outerjoin(Decodeur, Decodeur.id == Recrutement.decodeur_id)
+        .outerjoin(detenteur, detenteur.id == Decodeur.pdv_id)
+        .outerjoin(Utilisateur, Utilisateur.id == Recrutement.traite_par_id)
+        .where(*filtres)
+        .order_by(ImportRapport.date_debut.desc(), Recrutement.numdist, Recrutement.id)
+        .limit(2000)
+    )
+    return [
+        RecrutementLu(
+            id=r.id,
+            import_id=r.import_id,
+            date_rapport=date_rapport,
+            numdist=r.numdist,
+            nomdist=r.nomdist,
+            pdv=LieuCourt(id=r.pdv_id, nom=nom_vendeur) if r.pdv_id and nom_vendeur else None,
+            numabo=r.numabo,
+            numcarte=r.numcarte,
+            article=r.article,
+            date_vente=r.date_vente,
+            decodeur_id=r.decodeur_id,
+            detenteur=nom_detenteur,
+            ecart=r.ecart,
+            traite_le=r.traite_le,
+            traite_par=traite_par,
+            note=r.note,
+        )
+        for r, date_rapport, nom_vendeur, nom_detenteur, traite_par in lignes
+    ]
+
+
+@router.get("/rapports/{import_id}/recrutements")
+def recrutements_du_rapport(import_id: int, db: Db, _: Gestionnaire) -> list[RecrutementLu]:
+    _trouver_import(db, import_id)
+    return _recrutements(db, Recrutement.import_id == import_id)
+
+
+@router.get("/ecarts")
+def ecarts(db: Db, _: Gestionnaire, traites: bool = False) -> list[RecrutementLu]:
+    """Écarts des rapports en vigueur. Par défaut ceux qui restent à traiter."""
+    filtres = [ImportRapport.statut == "ACTIF", Recrutement.ecart.is_not(None)]
+    filtres.append(Recrutement.traite_le.is_not(None) if traites else Recrutement.traite_le.is_(None))
+    return _recrutements(db, *filtres)
+
+
+@router.post("/ecarts/{recrutement_id}/traiter")
+def traiter(recrutement_id: int, donnees: TraitementEcart, db: Db, acteur: Gestionnaire) -> RecrutementLu:
+    recrutement = db.get(Recrutement, recrutement_id, with_for_update=True)
+    if recrutement is None or recrutement.ecart is None:
+        raise erreur(404, "ECART_INTROUVABLE", "Cet écart n'existe pas.")
+    recrutement.traite_le = maintenant()
+    recrutement.traite_par_id = acteur.id
+    recrutement.note = donnees.note
+    db.commit()
+    return _recrutements(db, Recrutement.id == recrutement_id)[0]
+
+
+@router.post("/ecarts/{recrutement_id}/rouvrir")
+def rouvrir(recrutement_id: int, db: Db, _: Gestionnaire) -> RecrutementLu:
+    recrutement = db.get(Recrutement, recrutement_id, with_for_update=True)
+    if recrutement is None or recrutement.ecart is None:
+        raise erreur(404, "ECART_INTROUVABLE", "Cet écart n'existe pas.")
+    recrutement.traite_le = recrutement.traite_par_id = None
+    db.commit()
+    return _recrutements(db, Recrutement.id == recrutement_id)[0]

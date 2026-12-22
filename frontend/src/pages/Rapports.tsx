@@ -1,0 +1,274 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import {
+  api,
+  formatDate,
+  formatNombre,
+  LIBELLE_ECART,
+  messageErreur,
+  periode,
+  type ImportBilan,
+  type ImportRapport,
+} from '../api'
+import BilanImport from '../components/BilanImport'
+import Modale from '../components/Modale'
+
+const LIBELLE_STATUT = { ACTIF: 'En vigueur', REMPLACE: 'Remplacé', ANNULE: 'Annulé' }
+
+export default function Rapports() {
+  const navigate = useNavigate()
+  const [liste, setListe] = useState<ImportRapport[] | null>(null)
+  const [tous, setTous] = useState(false)
+  const [erreur, setErreur] = useState('')
+  const [importOuvert, setImportOuvert] = useState(false)
+
+  const charger = useCallback(async () => {
+    try {
+      setListe(await api<ImportRapport[]>(`/api/rapports${tous ? '?tous=true' : ''}`))
+      setErreur('')
+    } catch (e) {
+      setErreur(messageErreur(e))
+    }
+  }, [tous])
+
+  useEffect(() => {
+    charger()
+  }, [charger])
+
+  return (
+    <>
+      <div className="titre-page">
+        <h1>Rapports journaliers</h1>
+        <button className="bouton principal" onClick={() => setImportOuvert(true)}>
+          Importer un rapport
+        </button>
+      </div>
+
+      <div className="filtres">
+        <label className="case">
+          <input type="checkbox" checked={tous} onChange={(e) => setTous(e.target.checked)} />
+          Afficher aussi les imports remplacés ou annulés
+        </label>
+      </div>
+
+      {erreur && (
+        <p className="alerte" role="alert">
+          {erreur}{' '}
+          <button className="lien" onClick={charger}>
+            Réessayer
+          </button>
+        </p>
+      )}
+      {liste === null && !erreur && <p className="muet">Chargement…</p>}
+
+      {liste !== null && liste.length === 0 && (
+        <div className="carte">
+          <h2>Aucun rapport importé</h2>
+          <p>
+            Importez le rapport d’activité détaillé reçu de Canal+, tel quel, sans l’ouvrir dans Excel. Un aperçu vous
+            est montré avant tout enregistrement.
+          </p>
+          <button className="bouton principal" onClick={() => setImportOuvert(true)}>
+            Importer un rapport
+          </button>
+        </div>
+      )}
+
+      {liste !== null && liste.length > 0 && (
+        <div className="tableau-defilant">
+          <table className="tableau">
+            <thead>
+              <tr>
+                <th>Rapport du</th>
+                <th className="nombre">Lignes</th>
+                <th className="nombre">Recrutements</th>
+                <th className="nombre">Rapprochés</th>
+                <th className="nombre">Écarts</th>
+                <th>Importé</th>
+                {tous && <th>Statut</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {liste.map((r) => (
+                <tr key={r.id} className={r.statut === 'ACTIF' ? '' : 'inactif'}>
+                  <td data-libelle="Nom">
+                    {r.statut === 'ACTIF' ? <Link to={`/rapports/${r.id}`}>{periode(r)}</Link> : periode(r)}
+                  </td>
+                  <td data-libelle="Lignes" className="nombre">
+                    {formatNombre.format(r.nb_lignes)}
+                  </td>
+                  <td data-libelle="Recrutements" className="nombre">
+                    {formatNombre.format(r.nb_recrutements)}
+                  </td>
+                  <td data-libelle="Rapprochés" className="nombre">
+                    {formatNombre.format(r.nb_rapproches)}
+                  </td>
+                  <td data-libelle="Écarts" className="nombre">
+                    {r.nb_ecarts > 0 && r.statut === 'ACTIF' ? (
+                      <span className="pastille rouge">{formatNombre.format(r.nb_ecarts)}</span>
+                    ) : (
+                      formatNombre.format(r.nb_ecarts)
+                    )}
+                  </td>
+                  <td data-libelle="Importé">
+                    {formatDate.format(new Date(r.importe_le))}
+                    {r.importe_par && <span className="muet"> par {r.importe_par}</span>}
+                  </td>
+                  {tous && (
+                    <td data-libelle="Statut">
+                      <span className={r.statut === 'ACTIF' ? 'pastille vert' : 'pastille gris'}>
+                        {LIBELLE_STATUT[r.statut]}
+                      </span>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {importOuvert && (
+        <ImportRapportModale
+          onFermer={() => setImportOuvert(false)}
+          onImporte={(id) => navigate(`/rapports/${id}`)}
+        />
+      )}
+    </>
+  )
+}
+
+function ImportRapportModale(props: { onFermer: () => void; onImporte: (id: number) => void }) {
+  const [fichier, setFichier] = useState<File | null>(null)
+  const [apercu, setApercu] = useState<ImportBilan | null>(null)
+  const [erreur, setErreur] = useState('')
+  const [envoi, setEnvoi] = useState(false)
+
+  async function envoyer(simulation: boolean) {
+    if (!fichier) return
+    setErreur('')
+    setEnvoi(true)
+    const corps = new FormData()
+    corps.append('fichier', fichier)
+    corps.append('simulation', String(simulation))
+    // Le remplacement n'est demandé qu'après que l'aperçu l'a annoncé à l'utilisateur.
+    corps.append('remplacer', String(!simulation && !!apercu?.remplace))
+    try {
+      const bilan = await api<ImportBilan>('/api/rapports/import', { method: 'POST', body: corps })
+      if (simulation) setApercu(bilan)
+      else if (bilan.import_id) props.onImporte(bilan.import_id)
+    } catch (err) {
+      setErreur(messageErreur(err))
+    } finally {
+      setEnvoi(false)
+    }
+  }
+
+  const nbEcarts = apercu ? Object.values(apercu.ecarts).reduce((a, b) => a + b, 0) : 0
+
+  return (
+    <Modale titre="Importer le rapport journalier" onFermer={props.onFermer} large>
+      {apercu === null ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            envoyer(true)
+          }}
+        >
+          <label className="champ">
+            Rapport d’activité détaillé (.csv ou .xlsx)
+            <input type="file" accept=".csv,.xlsx" onChange={(e) => setFichier(e.target.files?.[0] ?? null)} required />
+            <span className="aide">
+              Déposez le fichier tel que reçu de Canal+. S’il a été ouvert puis enregistré dans Excel, les numéros de
+              carte sont abîmés et l’import sera refusé.
+            </span>
+          </label>
+          {erreur && (
+            <p className="alerte" role="alert">
+              {erreur}
+            </p>
+          )}
+          <div className="modale-actions">
+            <button type="button" className="bouton discret" onClick={props.onFermer}>
+              Annuler
+            </button>
+            <button className="bouton principal" disabled={envoi || !fichier}>
+              {envoi ? 'Lecture…' : 'Voir l’aperçu'}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <p>
+            Rapport du <strong>{periode(apercu)}</strong>
+            {apercu.distributeur && <> · distributeur {apercu.distributeur}</>}. Rien n’est encore écrit.
+          </p>
+          {apercu.remplace && (
+            <p className="alerte ambre">
+              Ce rapport a déjà été importé le {formatDate.format(new Date(apercu.remplace.importe_le))}
+              {apercu.remplace.identique ? ' (fichier identique)' : ' (fichier différent)'}. L’import le remplacera :
+              rien ne sera compté deux fois.
+            </p>
+          )}
+          <BilanImport
+            lignes={apercu.lignes}
+            mouvements={apercu.mouvements}
+            recrutements={apercu.recrutements}
+            rapproches={apercu.rapproches}
+            ecarts={nbEcarts}
+          />
+
+          {nbEcarts > 0 && (
+            <>
+              <h3>Écarts</h3>
+              <dl className="repartition">
+                {Object.entries(apercu.ecarts).map(([code, nombre]) => (
+                  <div key={code}>
+                    <dt>{LIBELLE_ECART[code] ?? code}</dt>
+                    <dd>{formatNombre.format(nombre)}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="muet petit-texte">
+                Un écart ne bloque pas l’import. Vous pourrez le traiter ensuite, puis réimporter le rapport pour
+                recalculer.
+              </p>
+            </>
+          )}
+
+          {apercu.pdvs_inconnus.length > 0 && (
+            <>
+              <h3>Points de vente absents de votre liste ({apercu.pdvs_inconnus.length})</h3>
+              <ul className="liste-bilan">
+                {apercu.pdvs_inconnus.map((p) => (
+                  <li key={p.numero}>
+                    <code>{p.numero}</code> {p.nom}
+                    <span className="muet">
+                      {' '}
+                      · {p.lignes} ligne{p.lignes > 1 ? 's' : ''}
+                      {p.recrutements > 0 && `, ${p.recrutements} recrutement${p.recrutements > 1 ? 's' : ''}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+
+          {erreur && (
+            <p className="alerte" role="alert">
+              {erreur}
+            </p>
+          )}
+          <div className="modale-actions">
+            <button className="bouton discret" onClick={() => setApercu(null)}>
+              Choisir un autre fichier
+            </button>
+            <button className="bouton principal" disabled={envoi} onClick={() => envoyer(false)}>
+              {envoi ? 'Import…' : apercu.remplace ? 'Remplacer l’import existant' : 'Importer ce rapport'}
+            </button>
+          </div>
+        </>
+      )}
+    </Modale>
+  )
+}

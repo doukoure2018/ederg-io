@@ -1,0 +1,358 @@
+export type Role = 'ADMIN' | 'LOGISTIQUE' | 'SUIVI_ENTREPOT'
+
+export const LIBELLE_ROLE: Record<Role, string> = {
+  ADMIN: 'Administrateur',
+  LOGISTIQUE: 'Logistique',
+  SUIVI_ENTREPOT: 'Suivi entrepôt',
+}
+
+export interface Utilisateur {
+  id: number
+  identifiant: string
+  nom: string
+  telephone: string | null
+  role: Role
+  actif: boolean
+  doit_changer_mot_de_passe: boolean
+  derniere_connexion: string | null
+  cree_le: string
+}
+
+export interface Session {
+  jeton_acces: string
+  utilisateur: Utilisateur
+}
+
+export interface UtilisateurAvecMotDePasse {
+  utilisateur: Utilisateur
+  mot_de_passe_temporaire: string
+}
+
+export interface Entrepot {
+  id: number
+  nom: string
+  localite: string | null
+  actif: boolean
+  en_stock: number
+  reserves: number
+}
+
+export interface PointDeVente {
+  id: number
+  numero: string | null
+  nom: string
+  localite: string | null
+  actif: boolean
+  stock: number
+  vendus: number
+}
+
+export type EtatDecodeur = 'EN_ENTREPOT' | 'RESERVE' | 'CHEZ_PDV' | 'VENDU' | 'RETIRE'
+
+export const LIBELLE_ETAT: Record<EtatDecodeur, string> = {
+  EN_ENTREPOT: 'En entrepôt',
+  RESERVE: 'Réservé',
+  CHEZ_PDV: 'Chez un point de vente',
+  VENDU: 'Vendu',
+  RETIRE: 'Retiré',
+}
+
+export interface Decodeur {
+  id: number
+  numero: string
+  numero_carte: string | null
+  etat: EtatDecodeur
+  entrepot: { id: number; nom: string } | null
+  pdv: { id: number; nom: string } | null
+  cree_le: string
+  modifie_le: string
+}
+
+export interface Mouvement {
+  id: number
+  cree_le: string
+  type: string
+  entrepot: string | null
+  pdv: string | null
+  acteur: string | null
+  commentaire: string | null
+}
+
+export interface EntreeBilan {
+  simulation: boolean
+  acceptes: number
+  rejets: { ligne: number; numero: string; motif: string }[]
+}
+
+export interface PdvLigne {
+  numero: string | null
+  nom: string
+  localite: string | null
+}
+
+export interface PdvImportBilan {
+  simulation: boolean
+  lignes_lues: number
+  nouveaux: PdvLigne[]
+  modifies: { numero: string; avant: PdvLigne; apres: PdvLigne }[]
+  inchanges: number
+  anomalies: { ligne: number; numero: string | null; nom: string | null; motif: string }[]
+}
+
+export interface ImportRapport {
+  id: number
+  date_debut: string
+  date_fin: string
+  distributeur: string | null
+  nom_fichier: string | null
+  nb_lignes: number
+  nb_recrutements: number
+  nb_rapproches: number
+  nb_ecarts: number
+  mouvements: Record<string, number> | null
+  statut: 'ACTIF' | 'REMPLACE' | 'ANNULE'
+  importe_par: string | null
+  importe_le: string
+}
+
+export interface ImportBilan {
+  simulation: boolean
+  import_id: number | null
+  date_debut: string
+  date_fin: string
+  distributeur: string | null
+  lignes: number
+  mouvements: Record<string, number>
+  recrutements: number
+  rapproches: number
+  ecarts: Record<string, number>
+  pdvs_inconnus: { numero: string; nom: string | null; lignes: number; recrutements: number }[]
+  remplace: { id: number; nom_fichier: string | null; importe_le: string; identique: boolean } | null
+}
+
+export interface Recrutement {
+  id: number
+  import_id: number
+  date_rapport: string
+  numdist: string
+  nomdist: string | null
+  pdv: { id: number; nom: string } | null
+  numabo: string
+  numcarte: string
+  article: string | null
+  date_vente: string | null
+  decodeur_id: number | null
+  detenteur: string | null
+  ecart: string | null
+  traite_le: string | null
+  traite_par: string | null
+  note: string | null
+}
+
+export const LIBELLE_ECART: Record<string, string> = {
+  CARTE_INCONNUE: 'Décodeur jamais enregistré',
+  PDV_DIFFERENT: 'Vendu par un autre point de vente',
+  PDV_INCONNU: 'Point de vente absent de la liste',
+  ENCORE_EN_ENTREPOT: 'Vendu mais encore en entrepôt',
+  DEJA_VENDU: 'Déjà vendu auparavant',
+  RETIRE: 'Vendu mais retiré du stock',
+}
+
+export const LIBELLE_MOUVEMENT_CANAL: Record<string, string> = {
+  CREAT: 'Recrutements',
+  REAAP: 'Réabonnements à échéance',
+  REAAV: 'Réabonnements d’avance',
+  MODART: 'Changements d’offre',
+  PREST: 'Prestations',
+}
+
+/** « 2026-12-21 » → « 21/12/2026 », sans décalage de fuseau. */
+export function jour(iso: string): string {
+  const [a, m, j] = iso.split('-')
+  return `${j}/${m}/${a}`
+}
+
+export function periode(r: { date_debut: string; date_fin: string }): string {
+  return r.date_debut === r.date_fin ? jour(r.date_debut) : `${jour(r.date_debut)} au ${jour(r.date_fin)}`
+}
+
+export type StatutCommande = 'A_PREPARER' | 'PREPAREE' | 'VALIDEE' | 'REJETEE' | 'ANNULEE'
+
+export const LIBELLE_STATUT_COMMANDE: Record<StatutCommande, string> = {
+  A_PREPARER: 'À préparer',
+  PREPAREE: 'À valider',
+  VALIDEE: 'Validée',
+  REJETEE: 'Rejetée',
+  ANNULEE: 'Annulée',
+}
+
+export const COULEUR_STATUT_COMMANDE: Record<StatutCommande, string> = {
+  A_PREPARER: 'ambre',
+  PREPAREE: 'ambre',
+  VALIDEE: 'vert',
+  REJETEE: 'rouge',
+  ANNULEE: 'gris',
+}
+
+export interface Commande {
+  id: number
+  statut: StatutCommande
+  quantite: number
+  scannes: number
+  pdv: { id: number; numero: string | null; nom: string; localite: string | null }
+  entrepot: { id: number; nom: string }
+  commentaire: string | null
+  motif: string | null
+  cree_par: string | null
+  cree_le: string
+  prepare_par: string | null
+  prepare_le: string | null
+  cloture_par: string | null
+  cloture_le: string | null
+  decodeurs: { id: number; numero: string; numero_carte: string | null; scanne_le: string; scanne_par: string | null }[] | null
+}
+
+export const formatDate = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
+export const formatNombre = new Intl.NumberFormat('fr-FR')
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+// Le jeton d'accès ne vit qu'en mémoire : il disparaît à la fermeture de l'onglet.
+// La session longue est portée par un cookie que JavaScript ne peut pas lire.
+let jeton: string | null = null
+let surSessionPerdue: () => void = () => {}
+
+export function definirJeton(valeur: string | null) {
+  jeton = valeur
+}
+
+export function ecouterSessionPerdue(f: () => void) {
+  surSessionPerdue = f
+}
+
+let rafraichissement: Promise<Session | null> | null = null
+
+/** Échange le cookie de session contre un nouveau jeton d'accès. Un seul appel à la fois, onglets compris. */
+export function rafraichir(): Promise<Session | null> {
+  if (!rafraichissement) {
+    const appel = async (): Promise<Session | null> => {
+      const r = await fetch('/api/auth/rafraichir', { method: 'POST', credentials: 'same-origin' })
+      if (!r.ok) return null
+      const session: Session = await r.json()
+      jeton = session.jeton_acces
+      return session
+    }
+    rafraichissement = (
+      navigator.locks ? navigator.locks.request('ederg-rafraichir', appel) : appel()
+    ).finally(() => {
+      rafraichissement = null
+    })
+  }
+  return rafraichissement
+}
+
+export async function api<T>(chemin: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+  const fichier = options.body instanceof FormData
+  const envoyer = () =>
+    fetch(chemin, {
+      method: options.method ?? 'GET',
+      credentials: 'same-origin',
+      headers: {
+        // Pour un envoi de fichier (FormData), le navigateur fixe lui-même le type et sa frontière.
+        ...(options.body !== undefined && !fichier ? { 'Content-Type': 'application/json' } : {}),
+        ...(jeton ? { Authorization: `Bearer ${jeton}` } : {}),
+      },
+      body: fichier ? (options.body as FormData) : options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    })
+
+  let reponse: Response
+  try {
+    reponse = await envoyer()
+    if (reponse.status === 401 && chemin !== '/api/auth/connexion') {
+      // Jeton d'accès expiré : on le renouvelle une fois, sans déranger l'utilisateur.
+      if (await rafraichir()) reponse = await envoyer()
+      else surSessionPerdue()
+    }
+  } catch {
+    throw new ApiError(0, 'RESEAU', 'Connexion au serveur impossible. Vérifiez votre réseau puis réessayez.')
+  }
+
+  if (reponse.status === 204) return undefined as T
+  const corps = await reponse.json().catch(() => null)
+  if (!reponse.ok) {
+    const detail = corps?.detail
+    throw new ApiError(
+      reponse.status,
+      detail?.code ?? 'ERREUR',
+      typeof detail?.message === 'string' ? detail.message : 'Une erreur est survenue. Réessayez.',
+    )
+  }
+  return corps as T
+}
+
+/** Télécharge un export : la requête porte le jeton, ce qu'un simple lien ne peut pas faire. */
+export async function telecharger(chemin: string): Promise<void> {
+  const envoyer = () =>
+    fetch(chemin, { credentials: 'same-origin', headers: jeton ? { Authorization: `Bearer ${jeton}` } : {} })
+  let reponse: Response
+  try {
+    reponse = await envoyer()
+    if (reponse.status === 401 && (await rafraichir())) reponse = await envoyer()
+  } catch {
+    throw new ApiError(0, 'RESEAU', 'Connexion au serveur impossible. Vérifiez votre réseau puis réessayez.')
+  }
+  if (!reponse.ok) throw new ApiError(reponse.status, 'EXPORT', 'L’export a échoué. Réessayez.')
+  const nom = /filename="([^"]+)"/.exec(reponse.headers.get('Content-Disposition') ?? '')?.[1] ?? 'export.xlsx'
+  const url = URL.createObjectURL(await reponse.blob())
+  const lien = document.createElement('a')
+  lien.href = url
+  lien.download = nom
+  document.body.appendChild(lien)
+  lien.click()
+  lien.remove()
+  URL.revokeObjectURL(url)
+}
+
+export interface TableauDeBord {
+  jours: number
+  seuils: { seuil_pdv: number; seuil_entrepot: number }
+  stock: { en_entrepot: number; reserves: number; chez_pdv: number; vendus: number }
+  a_faire: {
+    commandes_a_preparer: number
+    commandes_a_valider: number
+    ecarts_a_traiter: number
+    dernier_rapport: string | null
+    jours_sans_rapport: number
+  }
+  pdvs_stock_bas: {
+    id: number
+    numero: string | null
+    nom: string
+    localite: string | null
+    stock: number
+    ventes_periode: number
+    commande_en_cours: boolean
+  }[]
+  entrepots_stock_bas: { id: number; nom: string; en_stock: number }[]
+  activite: { import_id: number; jour: string; recrutements: number; reabonnements: number; ecarts: number }[]
+  meilleurs_pdvs: {
+    numdist: string
+    nom: string | null
+    pdv_id: number | null
+    recrutements: number
+    reabonnements: number
+    montant_ttc: number
+  }[]
+}
+
+export function messageErreur(e: unknown): string {
+  return e instanceof ApiError ? e.message : 'Une erreur est survenue. Réessayez.'
+}
