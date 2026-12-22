@@ -155,7 +155,9 @@ function NouvelleCommande(props: { onFermer: () => void; onCreee: (id: number) =
 
   const motif = recherche.trim().toLowerCase()
   const proposes = pdvs.filter((p) => !motif || p.nom.toLowerCase().includes(motif) || (p.numero ?? '').includes(motif))
-  const pdv = pdvs.find((p) => String(p.id) === pdvId)
+  // Le point de vente retenu est toujours celui que la liste montre en surbrillance :
+  // le choix fait à la main s'il est encore dans la liste filtrée, sinon le premier proposé.
+  const pdv = proposes.find((p) => String(p.id) === pdvId) ?? proposes[0]
   const entrepot = entrepots.find((e) => String(e.id) === entrepotId)
   const demande = Number(quantite) || 0
 
@@ -167,7 +169,7 @@ function NouvelleCommande(props: { onFermer: () => void; onCreee: (id: number) =
       const commande = await api<Commande>('/api/commandes', {
         method: 'POST',
         body: {
-          pdv_id: Number(pdvId),
+          pdv_id: pdv?.id,
           entrepot_id: Number(entrepotId),
           quantite: demande,
           commentaire: commentaire.trim() || null,
@@ -192,7 +194,13 @@ function NouvelleCommande(props: { onFermer: () => void; onCreee: (id: number) =
             onChange={(e) => setRecherche(e.target.value)}
             autoFocus
           />
-          <select className="choix-pdv" size={5} value={pdvId} onChange={(e) => setPdvId(e.target.value)} required>
+          <select
+            className="choix-pdv"
+            size={5}
+            value={pdv ? String(pdv.id) : ''}
+            onChange={(e) => setPdvId(e.target.value)}
+            required
+          >
             {proposes.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.numero ?? 'sans n°'} — {p.nom}
@@ -201,6 +209,7 @@ function NouvelleCommande(props: { onFermer: () => void; onCreee: (id: number) =
             ))}
           </select>
         </label>
+        {pdvs.length > 0 && !pdv && <p className="alerte ambre">Aucun point de vente ne correspond à ce filtre.</p>}
         {pdv && (
           <p className="succes">
             Stock actuel de <strong>{pdv.nom}</strong> : {formatNombre.format(pdv.stock)} décodeur{pdv.stock > 1 ? 's' : ''}
@@ -251,7 +260,7 @@ function NouvelleCommande(props: { onFermer: () => void; onCreee: (id: number) =
           <button type="button" className="bouton discret" onClick={props.onFermer}>
             Annuler
           </button>
-          <button className="bouton principal" disabled={envoi}>
+          <button className="bouton principal" disabled={envoi || !pdv}>
             {envoi ? 'Création…' : 'Créer la commande'}
           </button>
         </div>
