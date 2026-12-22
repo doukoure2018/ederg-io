@@ -77,7 +77,7 @@ Les migrations sont appliquées automatiquement au démarrage du conteneur `api`
 - Désactiver un compte ou réinitialiser son mot de passe coupe ses sessions immédiatement.
 - Les actions sur les comptes sont tracées dans la table `journal_actions`.
 
-**En production** : servir en HTTPS et mettre `COOKIE_SECURE=true`.
+**En production** : voir [docs/DEPLOIEMENT.md](docs/DEPLOIEMENT.md). HTTPS y est automatique et `COOKIE_SECURE` forcé à `true`.
 
 ## Approvisionnement d'un point de vente
 
