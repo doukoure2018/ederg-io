@@ -180,28 +180,28 @@ class PdvImportBilan(BaseModel):
     anomalies: list[PdvAnomalie]
 
 
-class LigneEntree(BaseModel):
-    numero: str = Field(max_length=60)
-    numero_carte: str | None = Field(default=None, max_length=60)
-
-
 class EntreeStock(BaseModel):
-    lignes: list[LigneEntree] = Field(min_length=1, max_length=5000)
-    commentaire: str | None = Field(default=None, max_length=255)
-    # Vrai : on contrôle sans rien enregistrer, pour montrer l'aperçu.
-    simulation: bool = False
+    """Livraison reçue : on saisit seulement le nombre de décodeurs."""
+
+    quantite: int = Field(ge=1, le=100_000)
+    commentaire: Annotated[str | None, Field(max_length=255), AfterValidator(_nettoyer_optionnel)] = None
 
 
-class RejetEntree(BaseModel):
-    ligne: int
-    numero: str
-    motif: str
+class RetraitStock(BaseModel):
+    """Correction à la baisse (erreur de saisie, casse, perte). Le motif est obligatoire."""
+
+    quantite: int = Field(ge=1, le=100_000)
+    motif: Annotated[str, AfterValidator(_nettoyer), Field(min_length=3, max_length=255)]
 
 
-class EntreeBilan(BaseModel):
-    simulation: bool
-    acceptes: int
-    rejets: list[RejetEntree]
+class MouvementEntrepotLu(BaseModel):
+    id: int
+    cree_le: datetime
+    type: str
+    quantite: int
+    commande_id: int | None
+    acteur: str | None
+    commentaire: str | None
 
 
 class LieuCourt(BaseModel):

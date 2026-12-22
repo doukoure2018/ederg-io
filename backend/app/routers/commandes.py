@@ -1,9 +1,11 @@
 """Approvisionnement d'un point de vente.
 
 1. La logistique crée la commande (point de vente, entrepôt, quantité).
-2. Le gestionnaire d'entrepôt scanne les décodeurs : chacun passe à RESERVE.
+2. Le gestionnaire d'entrepôt scanne les décodeurs : c'est là que leur numéro est enregistré. Chacun est
+   pris sur la quantité disponible de l'entrepôt et devient RESERVE.
 3. Une fois le compte atteint, il envoie la commande à la logistique.
-4. La logistique valide : les décodeurs passent chez le point de vente. Ou elle rejette : ils retournent en stock.
+4. La logistique valide : les décodeurs sortent de l'entrepôt et passent chez le point de vente.
+   Ou elle rejette : les numéros sont oubliés et la quantité redevient disponible.
 """
 
 from fastapi import APIRouter
@@ -19,16 +21,17 @@ from app.models import (
     Decodeur,
     Entrepot,
     EtatDecodeur,
+    MouvementEntrepot,
     MouvementStock,
     PointDeVente,
     Utilisateur,
     maintenant,
 )
+from app.routers.entrepots import disponibles
 from app.schemas import CommandeCreation, CommandeLue, DecodeurScanne, LieuCourt, Motif, PdvCourt, Scan
 
 router = APIRouter(prefix="/api/commandes", tags=["commandes"])
 
-EN_ENTREPOT = EtatDecodeur.EN_ENTREPOT.value
 RESERVE = EtatDecodeur.RESERVE.value
 OUVERTES = ("A_PREPARER", "PREPAREE")
 
@@ -149,21 +152,31 @@ def creer(donnees: CommandeCreation, db: Db, acteur: Gestionnaire) -> CommandeLu
     return _detail(db, commande.id)
 
 
+def _lieu(db: Session, decodeur: Decodeur) -> str:
+    if decodeur.etat == EtatDecodeur.CHEZ_PDV.value:
+        nom = db.scalar(select(PointDeVente.nom).where(PointDeVente.id == decodeur.pdv_id))
+        return f"a déjà été remis au point de vente « {nom} »"
+    if decodeur.etat == EtatDecodeur.VENDU.value:
+        return "est déjà vendu"
+    return "a été retiré du stock"
+
+
 @router.post("/{commande_id}/scans")
 def scanner(commande_id: int, donnees: Scan, db: Db, acteur: UtilisateurCourant) -> CommandeLue:
-    """Ajoute un décodeur à la commande. Il doit être disponible dans l'entrepôt de la commande."""
+    """Ajoute un décodeur à la commande : son numéro est enregistré et il est pris sur le stock de l'entrepôt."""
     commande = _verrouiller(db, commande_id, "A_PREPARER")
     numero, motif = normaliser_numero(donnees.numero)
     if motif:
         raise erreur(400, "NUMERO_INVALIDE", motif)
+    # Verrou sur l'entrepôt : deux scans simultanés ne peuvent pas prendre le même dernier décodeur.
+    entrepot = db.get(Entrepot, commande.entrepot_id, with_for_update=True)
 
     decodeur = db.scalar(
         select(Decodeur).where((Decodeur.numero == numero) | (Decodeur.numero_carte == numero)).with_for_update()
     )
-    if decodeur is None:
-        raise erreur(404, "DECODEUR_INCONNU", f"Le numéro {numero} n'est pas enregistré dans le stock.")
-
-    if decodeur.etat == RESERVE:
+    if decodeur is not None:
+        if decodeur.etat != RESERVE:
+            raise erreur(409, "DECODEUR_INDISPONIBLE", f"Le décodeur {numero} {_lieu(db, decodeur)}.")
         autre = db.scalar(
             select(Commande.id)
             .join(CommandeDecodeur, CommandeDecodeur.commande_id == Commande.id)
@@ -172,29 +185,32 @@ def scanner(commande_id: int, donnees: Scan, db: Db, acteur: UtilisateurCourant)
         if autre == commande.id:
             raise erreur(409, "DEJA_SCANNE", f"Le décodeur {numero} est déjà scanné pour cette commande.")
         raise erreur(409, "DECODEUR_RESERVE", f"Le décodeur {numero} est déjà réservé pour la commande n° {autre}.")
-    if decodeur.etat != EN_ENTREPOT:
-        raise erreur(409, "DECODEUR_INDISPONIBLE", f"Le décodeur {numero} n'est plus en entrepôt.")
-    if decodeur.entrepot_id != commande.entrepot_id:
-        nom = db.scalar(select(Entrepot.nom).where(Entrepot.id == decodeur.entrepot_id))
-        raise erreur(409, "MAUVAIS_ENTREPOT", f"Le décodeur {numero} se trouve dans l'entrepôt « {nom} ».")
     if _nb_scannes(db, commande.id) >= commande.quantite:
         raise erreur(
             409, "COMMANDE_COMPLETE", f"Les {commande.quantite} décodeurs de cette commande sont déjà scannés."
         )
+    if disponibles(db, entrepot.id) < 1:
+        raise erreur(
+            409,
+            "STOCK_INSUFFISANT",
+            f"L'entrepôt « {entrepot.nom} » n'a plus de décodeur disponible. Vérifiez la quantité saisie en stock.",
+        )
 
-    decodeur.etat = RESERVE
-    db.add(CommandeDecodeur(commande_id=commande.id, decodeur_id=decodeur.id, scanne_par_id=acteur.id))
+    decodeur = Decodeur(numero=numero, etat=RESERVE, entrepot_id=entrepot.id)
+    db.add(decodeur)
     try:
+        db.flush()
+        db.add(CommandeDecodeur(commande_id=commande.id, decodeur_id=decodeur.id, scanne_par_id=acteur.id))
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise erreur(409, "DEJA_SCANNE", f"Le décodeur {numero} est déjà scanné pour cette commande.")
+        raise erreur(409, "DEJA_SCANNE", f"Le décodeur {numero} vient d'être scanné par ailleurs.")
     return _detail(db, commande_id)
 
 
 @router.delete("/{commande_id}/scans/{decodeur_id}")
 def retirer_scan(commande_id: int, decodeur_id: int, db: Db, _: UtilisateurCourant) -> CommandeLue:
-    """Retire un décodeur scanné par erreur : il redevient disponible."""
+    """Retire un décodeur scanné par erreur : son numéro est oublié et il redevient disponible."""
     _verrouiller(db, commande_id, "A_PREPARER")
     lien = db.scalar(
         select(CommandeDecodeur).where(
@@ -204,9 +220,9 @@ def retirer_scan(commande_id: int, decodeur_id: int, db: Db, _: UtilisateurCoura
     if lien is None:
         raise erreur(404, "SCAN_INTROUVABLE", "Ce décodeur ne fait pas partie de la commande.")
     decodeur = db.get(Decodeur, decodeur_id, with_for_update=True)
-    if decodeur.etat == RESERVE:
-        decodeur.etat = EN_ENTREPOT
     db.delete(lien)
+    if decodeur.etat == RESERVE:
+        db.delete(decodeur)
     db.commit()
     return _detail(db, commande_id)
 
@@ -244,7 +260,9 @@ def _decodeurs(db: Session, commande_id: int) -> list[Decodeur]:
 def valider(commande_id: int, db: Db, acteur: Gestionnaire) -> CommandeLue:
     """Transfère les décodeurs scannés vers le point de vente."""
     commande = _verrouiller(db, commande_id, "PREPAREE")
-    for decodeur in _decodeurs(db, commande.id):
+    db.get(Entrepot, commande.entrepot_id, with_for_update=True)
+    decodeurs = _decodeurs(db, commande.id)
+    for decodeur in decodeurs:
         decodeur.etat = EtatDecodeur.CHEZ_PDV.value
         decodeur.pdv_id = commande.pdv_id
         decodeur.entrepot_id = None
@@ -258,6 +276,16 @@ def valider(commande_id: int, db: Db, acteur: Gestionnaire) -> CommandeLue:
                 commentaire=f"Commande n° {commande.id}",
             )
         )
+    db.add(
+        MouvementEntrepot(
+            entrepot_id=commande.entrepot_id,
+            type="SORTIE",
+            quantite=-len(decodeurs),
+            commande_id=commande.id,
+            acteur_id=acteur.id,
+            commentaire=f"Commande n° {commande.id}",
+        )
+    )
     commande.statut = "VALIDEE"
     commande.cloture_par_id = acteur.id
     commande.cloture_le = maintenant()
@@ -268,11 +296,14 @@ def valider(commande_id: int, db: Db, acteur: Gestionnaire) -> CommandeLue:
 
 @router.post("/{commande_id}/annuler")
 def annuler(commande_id: int, donnees: Motif, db: Db, acteur: Gestionnaire) -> CommandeLue:
-    """Annule une commande en préparation, ou rejette une commande préparée. Les décodeurs retournent en stock."""
+    """Annule une commande en préparation, ou rejette une commande préparée.
+
+    Les numéros scannés sont oubliés : les décodeurs redeviennent une simple quantité disponible en entrepôt.
+    """
     commande = _verrouiller(db, commande_id, *OUVERTES)
     for decodeur in _decodeurs(db, commande.id):
         if decodeur.etat == RESERVE:
-            decodeur.etat = EN_ENTREPOT
+            db.delete(decodeur)
     commande.statut = "REJETEE" if commande.statut == "PREPAREE" else "ANNULEE"
     commande.motif = donnees.motif
     commande.cloture_par_id = acteur.id

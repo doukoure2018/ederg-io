@@ -5,7 +5,7 @@ from openpyxl import Workbook
 from sqlalchemy import select
 
 from app.database import SessionLocal
-from app.models import Decodeur, MouvementStock, Role
+from app.models import Decodeur, Role
 from tests.conftest import connecter, creer
 
 
@@ -21,10 +21,9 @@ def entrepot(client, entetes, nom="Entrepôt Boké"):
     return r.json()
 
 
-def entrer(client, entetes, entrepot_id, numeros, simulation=False):
-    lignes = [n if isinstance(n, dict) else {"numero": n} for n in numeros]
+def entrer(client, entetes, entrepot_id, quantite, commentaire=None):
     r = client.post(
-        f"/api/entrepots/{entrepot_id}/entrees", headers=entetes, json={"lignes": lignes, "simulation": simulation}
+        f"/api/entrepots/{entrepot_id}/entrees", headers=entetes, json={"quantite": quantite, "commentaire": commentaire}
     )
     assert r.status_code == 200, r.text
     return r.json()
@@ -52,118 +51,66 @@ def test_entrepot_creation_et_nom_unique(client, logistique):
 
 def test_entrepot_non_vide_ne_peut_pas_etre_desactive(client, logistique):
     e = entrepot(client, logistique)
-    entrer(client, logistique, e["id"], ["24410099694449"])
+    entrer(client, logistique, e["id"], 1)
     r = client.patch(f"/api/entrepots/{e['id']}", headers=logistique, json={"actif": False})
     assert r.json()["detail"]["code"] == "ENTREPOT_NON_VIDE"
 
     vide = entrepot(client, logistique, "Entrepôt Kamsar")
     assert client.patch(f"/api/entrepots/{vide['id']}", headers=logistique, json={"actif": False}).status_code == 200
-    r = client.post(f"/api/entrepots/{vide['id']}/entrees", headers=logistique, json={"lignes": [{"numero": "24410099694450"}]})
+    r = client.post(f"/api/entrepots/{vide['id']}/entrees", headers=logistique, json={"quantite": 5})
     assert r.json()["detail"]["code"] == "ENTREPOT_INACTIF"
 
 
-# --- Entrée en stock ---------------------------------------------------------
+# --- Stock de l'entrepôt, tenu en quantité ------------------------------------
 
 
-def test_simulation_n_ecrit_rien(client, logistique):
+def test_entree_en_quantite(client, logistique):
     e = entrepot(client, logistique)
-    bilan = entrer(client, logistique, e["id"], ["24410099694449", "24520093038891"], simulation=True)
-    assert (bilan["simulation"], bilan["acceptes"], bilan["rejets"]) == (True, 2, [])
-    assert client.get("/api/decodeurs", headers=logistique).json()["total"] == 0
-
-
-def test_entree_enregistre_les_valides_et_explique_les_rejets(client, logistique):
-    e = entrepot(client, logistique)
-    entrer(client, logistique, e["id"], ["24410099694449"])
-
-    bilan = entrer(
-        client,
-        logistique,
-        e["id"],
-        [
-            " 2452 0093 038891 ",   # espaces tolérés
-            "24520093038891",        # doublon de la ligne 1
-            "2,44101E+13",           # tronqué par Excel
-            "24410099694449",        # déjà en stock
-            "12-34",                 # invalide
-            "24530050797895.0",      # nombre Excel avec décimale nulle
-        ],
-    )
-    assert bilan["acceptes"] == 2
-    motifs = {r["ligne"]: r["motif"] for r in bilan["rejets"]}
-    assert set(motifs) == {2, 3, 4, 5}
-    assert "double" in motifs[2]
-    assert "notation scientifique" in motifs[3]
-    assert "Entrepôt Boké" in motifs[4]
-    assert "invalide" in motifs[5]
-
-    page = client.get("/api/decodeurs", headers=logistique, params={"entrepot_id": e["id"]}).json()
-    assert page["total"] == 3
-    assert {d["numero"] for d in page["elements"]} == {"24410099694449", "24520093038891", "24530050797895"}
-    assert {d["etat"] for d in page["elements"]} == {"EN_ENTREPOT"}
-    assert client.get(f"/api/entrepots/{e['id']}", headers=logistique).json()["en_stock"] == 3
-
+    assert (e["en_stock"], e["reserves"]) == (0, 0)
+    assert entrer(client, logistique, e["id"], 120, "BL 4512")["en_stock"] == 120
+    assert entrer(client, logistique, e["id"], 30)["en_stock"] == 150
+    # Aucun décodeur n'est créé : seul le nombre est connu.
     with SessionLocal() as db:
-        assert len(db.scalars(select(MouvementStock).where(MouvementStock.type == "ENTREE")).all()) == 3
+        assert db.scalars(select(Decodeur)).all() == []
+    assert [x["en_stock"] for x in client.get("/api/entrepots", headers=logistique).json()] == [150]
+
+    historique = client.get(f"/api/entrepots/{e['id']}/mouvements", headers=logistique).json()
+    assert [(m["type"], m["quantite"], m["commentaire"], m["acteur"]) for m in historique] == [
+        ("ENTREE", 30, None, "Logi"),
+        ("ENTREE", 120, "BL 4512", "Logi"),
+    ]
 
 
-def test_numero_de_carte_facultatif_et_unique(client, logistique):
+def test_quantite_controlee(client, logistique):
     e = entrepot(client, logistique)
-    bilan = entrer(client, logistique, e["id"], [{"numero": "SN0000001", "numero_carte": "24410099694449"}])
-    assert bilan["acceptes"] == 1
-    # Le même numéro de carte ne peut pas servir à un autre décodeur, ni revenir comme numéro principal.
-    bilan = entrer(
-        client,
-        logistique,
-        e["id"],
-        [{"numero": "SN0000002", "numero_carte": "24410099694449"}, "24410099694449"],
-    )
-    assert bilan["acceptes"] == 0 and len(bilan["rejets"]) == 2
-    # La recherche trouve le décodeur par l'un ou l'autre numéro.
-    for motif in ("sn0000001", "9969 4449"):
-        page = client.get("/api/decodeurs", headers=logistique, params={"recherche": motif}).json()
-        assert [d["numero"] for d in page["elements"]] == ["SN0000001"]
+    for quantite in (0, -5, 100_001, "dix", 2.5):
+        r = client.post(f"/api/entrepots/{e['id']}/entrees", headers=logistique, json={"quantite": quantite})
+        assert r.status_code == 422, quantite
+    assert client.post("/api/entrepots/9999/entrees", headers=logistique, json={"quantite": 1}).status_code == 404
+    assert client.get("/api/entrepots/9999/mouvements", headers=logistique).status_code == 404
 
 
-def test_un_decodeur_ne_peut_pas_etre_dans_deux_entrepots(client, logistique):
-    a = entrepot(client, logistique)
-    b = entrepot(client, logistique, "Entrepôt Kamsar")
-    entrer(client, logistique, a["id"], ["24410099694449"])
-    bilan = entrer(client, logistique, b["id"], ["24410099694449"])
-    assert bilan["acceptes"] == 0
-    assert "Entrepôt Boké" in bilan["rejets"][0]["motif"]
-
-
-def test_pagination(client, logistique):
+def test_retrait_avec_motif(client, logistique):
     e = entrepot(client, logistique)
-    entrer(client, logistique, e["id"], [f"2441009969{i:04d}" for i in range(7)])
-    page1 = client.get("/api/decodeurs", headers=logistique, params={"taille": 5}).json()
-    page2 = client.get("/api/decodeurs", headers=logistique, params={"taille": 5, "page": 2}).json()
-    assert (page1["total"], len(page1["elements"]), len(page2["elements"])) == (7, 5, 2)
-    assert not {d["id"] for d in page1["elements"]} & {d["id"] for d in page2["elements"]}
+    entrer(client, logistique, e["id"], 10)
+    url = f"/api/entrepots/{e['id']}/retraits"
+    assert client.post(url, headers=logistique, json={"quantite": 2, "motif": " "}).status_code == 422
+    assert client.post(url, headers=logistique, json={"quantite": 2}).status_code == 422
+    r = client.post(url, headers=logistique, json={"quantite": 11, "motif": "Erreur de saisie"})
+    assert r.json()["detail"]["code"] == "STOCK_INSUFFISANT"
+    r = client.post(url, headers=logistique, json={"quantite": 4, "motif": "Erreur de saisie"})
+    assert r.status_code == 200 and r.json()["en_stock"] == 6
+    dernier = client.get(f"/api/entrepots/{e['id']}/mouvements", headers=logistique).json()[0]
+    assert (dernier["type"], dernier["quantite"], dernier["commentaire"]) == ("RETRAIT", -4, "Erreur de saisie")
 
 
-def test_retrait_avec_motif_puis_ressaisie(client, logistique):
-    e = entrepot(client, logistique)
-    entrer(client, logistique, e["id"], ["24410099694449"])
-    d = client.get("/api/decodeurs", headers=logistique).json()["elements"][0]
-
-    assert client.post(f"/api/decodeurs/{d['id']}/retirer", headers=logistique, json={"motif": " "}).status_code == 422
-    r = client.post(f"/api/decodeurs/{d['id']}/retirer", headers=logistique, json={"motif": "Saisi par erreur"})
-    assert r.status_code == 200 and r.json()["etat"] == "RETIRE"
-    assert client.get(f"/api/entrepots/{e['id']}", headers=logistique).json()["en_stock"] == 0
-    # Un second retrait est refusé.
-    r = client.post(f"/api/decodeurs/{d['id']}/retirer", headers=logistique, json={"motif": "Encore"})
-    assert r.json()["detail"]["code"] == "RETRAIT_IMPOSSIBLE"
-
-    # Ressaisi, il revient en stock sans créer de doublon, et garde son historique.
-    assert entrer(client, logistique, e["id"], ["24410099694449"])["acceptes"] == 1
-    with SessionLocal() as db:
-        assert len(db.scalars(select(Decodeur)).all()) == 1
-    historique = client.get(f"/api/decodeurs/{d['id']}/mouvements", headers=logistique).json()
-    assert [m["type"] for m in historique] == ["ENTREE", "RETRAIT", "ENTREE"]
-    assert historique[1]["commentaire"] == "Saisi par erreur"
-    assert historique[0]["acteur"] == "Logi"
+def test_deux_entrepots_independants(client, logistique):
+    a = entrepot(client, logistique, "Entrepôt A")
+    b = entrepot(client, logistique, "Entrepôt B")
+    entrer(client, logistique, a["id"], 7)
+    entrer(client, logistique, b["id"], 3)
+    stocks = {x["nom"]: x["en_stock"] for x in client.get("/api/entrepots", headers=logistique).json()}
+    assert stocks == {"Entrepôt A": 7, "Entrepôt B": 3}
 
 
 # --- Points de vente ---------------------------------------------------------

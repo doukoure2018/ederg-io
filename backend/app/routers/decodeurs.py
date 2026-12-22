@@ -80,25 +80,22 @@ def historique(decodeur_id: int, db: Db, _: Gestionnaire) -> list[MouvementLu]:
 
 @router.post("/{decodeur_id}/retirer")
 def retirer(decodeur_id: int, donnees: Retrait, db: Db, acteur: Gestionnaire) -> DecodeurLu:
-    """Sort du stock un décodeur saisi par erreur, cassé ou perdu. Le motif est obligatoire."""
+    """Sort du stock d'un point de vente un décodeur cassé, perdu ou rendu. Le motif est obligatoire."""
     decodeur = db.get(Decodeur, decodeur_id, with_for_update=True)
     if decodeur is None:
         raise erreur(404, "DECODEUR_INTROUVABLE", "Ce décodeur n'existe pas.")
-    if decodeur.etat != EtatDecodeur.EN_ENTREPOT.value:
-        raise erreur(
-            409, "RETRAIT_IMPOSSIBLE", "Seul un décodeur présent en entrepôt et non réservé peut être retiré."
-        )
-    entrepot_id = decodeur.entrepot_id
+    if decodeur.etat != EtatDecodeur.CHEZ_PDV.value:
+        raise erreur(409, "RETRAIT_IMPOSSIBLE", "Seul un décodeur détenu par un point de vente peut être retiré.")
+    pdv = db.scalar(select(PointDeVente.nom).where(PointDeVente.id == decodeur.pdv_id))
     decodeur.etat = EtatDecodeur.RETIRE.value
-    decodeur.entrepot_id = None
     db.add(
         MouvementStock(
             decodeur_id=decodeur.id,
             type="RETRAIT",
-            entrepot_id=entrepot_id,
+            pdv_id=decodeur.pdv_id,
             acteur_id=acteur.id,
             commentaire=donnees.motif,
         )
     )
     db.commit()
-    return _lu(decodeur, None, None)
+    return _lu(decodeur, None, pdv)

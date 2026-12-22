@@ -2,7 +2,7 @@ import pytest
 from sqlalchemy import select
 
 from app.database import SessionLocal
-from app.models import Decodeur, ImportRapport, MouvementStock, PointDeVente, RapportLigne, Recrutement, Role
+from app.models import Decodeur, Entrepot, ImportRapport, MouvementEntrepot, MouvementStock, PointDeVente, RapportLigne, Recrutement, Role
 from tests.conftest import connecter, creer
 
 ENTETE = (
@@ -48,18 +48,20 @@ def logistique(client):
 
 @pytest.fixture
 def stock(logistique):
-    """PDV 100 détient A et B, PDV 200 détient C, D est encore en entrepôt. E est inconnu."""
+    """PDV 100 détient A et B, PDV 200 détient C, D est scanné mais encore en entrepôt. E est inconnu."""
     with SessionLocal() as db:
         p100 = PointDeVente(numero="100", nom="PDV CENT")
         p200 = PointDeVente(numero="200", nom="PDV DEUX CENTS")
-        db.add_all([p100, p200])
+        depot = Entrepot(nom="Entrepôt de test")
+        db.add_all([p100, p200, depot])
         db.flush()
+        db.add(MouvementEntrepot(entrepot_id=depot.id, type="ENTREE", quantite=2))
         db.add_all(
             [
                 Decodeur(numero=A, etat="CHEZ_PDV", pdv_id=p100.id),
                 Decodeur(numero="SN-B".replace("-", ""), numero_carte=B, etat="CHEZ_PDV", pdv_id=p100.id),
                 Decodeur(numero=C, etat="CHEZ_PDV", pdv_id=p200.id),
-                Decodeur(numero=D, etat="EN_ENTREPOT"),
+                Decodeur(numero=D, etat="RESERVE", entrepot_id=depot.id),
             ]
         )
         db.commit()
@@ -110,7 +112,7 @@ def test_apercu_calcule_tout_sans_rien_ecrire(client, logistique, stock):
     assert bilan["pdvs_inconnus"] == [{"numero": "999", "nom": "PDV FANTOME", "lignes": 3, "recrutements": 1}]
     assert bilan["remplace"] is None
 
-    assert set(etats().values()) == {"CHEZ_PDV", "EN_ENTREPOT"}
+    assert set(etats().values()) == {"CHEZ_PDV", "RESERVE"}
     with SessionLocal() as db:
         assert db.scalars(select(ImportRapport)).all() == []
         assert db.scalars(select(MouvementStock)).all() == []
@@ -122,7 +124,7 @@ def test_import_met_le_stock_a_jour(client, logistique, stock):
     assert bilan["import_id"] is not None
 
     # A et B vendus par leur détenteur ; C vendu aussi (il a quitté le réseau) mais signalé ; D intact.
-    assert etats() == {A: "VENDU", B: "VENDU", C: "VENDU", D: "EN_ENTREPOT"}
+    assert etats() == {A: "VENDU", B: "VENDU", C: "VENDU", D: "RESERVE"}
     assert stocks(client, logistique) == {"100": (0, 2), "200": (0, 1)}
 
     with SessionLocal() as db:
@@ -157,7 +159,7 @@ def test_reimport_ne_double_rien(client, logistique, stock):
     assert (apercu["recrutements"], apercu["rapproches"]) == (5, 2)  # mêmes chiffres : l'ancien est défait d'abord
 
     importer(client, logistique, JOUR, remplacer=True)
-    assert etats() == {A: "VENDU", B: "VENDU", C: "VENDU", D: "EN_ENTREPOT"}
+    assert etats() == {A: "VENDU", B: "VENDU", C: "VENDU", D: "RESERVE"}
     with SessionLocal() as db:
         assert len(db.scalars(select(RapportLigne)).all()) == 18
         assert len(db.scalars(select(Recrutement)).all()) == 5
@@ -185,7 +187,7 @@ def test_annulation_remet_les_decodeurs_en_stock(client, logistique, stock):
     bilan = importer(client, logistique, JOUR)
     r = client.post(f"/api/rapports/{bilan['import_id']}/annuler", headers=logistique)
     assert r.status_code == 200 and r.json()["statut"] == "ANNULE"
-    assert etats() == {A: "CHEZ_PDV", B: "CHEZ_PDV", C: "CHEZ_PDV", D: "EN_ENTREPOT"}
+    assert etats() == {A: "CHEZ_PDV", B: "CHEZ_PDV", C: "CHEZ_PDV", D: "RESERVE"}
     assert stocks(client, logistique) == {"100": (2, 0), "200": (1, 0)}
     assert client.get("/api/ecarts", headers=logistique).json() == []
     assert client.post(f"/api/rapports/{bilan['import_id']}/annuler", headers=logistique).status_code == 409

@@ -17,6 +17,7 @@ from app.models import (
     RapportLigne,
     Recrutement,
 )
+from app.routers.entrepots import compteurs
 from app.schemas import (
     ActivitePdv,
     AFaire,
@@ -76,8 +77,9 @@ def tableau_de_bord(db: Db, _: Gestionnaire, jours: Annotated[int, Query(ge=1, l
     debut = aujourd_hui - timedelta(days=jours)
 
     etats = dict(db.execute(select(Decodeur.etat, func.count()).group_by(Decodeur.etat)).all())
+    par_entrepot = compteurs(db)
     stock = StockGlobal(
-        en_entrepot=etats.get(EtatDecodeur.EN_ENTREPOT.value, 0),
+        en_entrepot=sum(libres for libres, _ in par_entrepot.values()),
         reserves=etats.get(EtatDecodeur.RESERVE.value, 0),
         chez_pdv=etats.get(EtatDecodeur.CHEZ_PDV.value, 0),
         vendus=etats.get(EtatDecodeur.VENDU.value, 0),
@@ -138,17 +140,10 @@ def tableau_de_bord(db: Db, _: Gestionnaire, jours: Annotated[int, Query(ge=1, l
         key=lambda a: (a.stock, -a.ventes_periode, a.nom),
     )[:100]
 
-    disponibles = func.sum(case((Decodeur.etat == EtatDecodeur.EN_ENTREPOT.value, 1), else_=0))
     entrepots_bas = [
-        AlerteEntrepot(id=e.id, nom=e.nom, en_stock=int(s or 0))
-        for e, s in db.execute(
-            select(Entrepot, disponibles)
-            .outerjoin(Decodeur, Decodeur.entrepot_id == Entrepot.id)
-            .where(Entrepot.actif)
-            .group_by(Entrepot.id)
-            .having(func.coalesce(disponibles, 0) <= seuils.seuil_entrepot)
-            .order_by(Entrepot.nom)
-        )
+        AlerteEntrepot(id=e.id, nom=e.nom, en_stock=par_entrepot.get(e.id, (0, 0))[0])
+        for e in db.scalars(select(Entrepot).where(Entrepot.actif).order_by(Entrepot.nom))
+        if par_entrepot.get(e.id, (0, 0))[0] <= seuils.seuil_entrepot
     ]
 
     reabos = dict(

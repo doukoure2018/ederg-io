@@ -95,29 +95,33 @@ class PointDeVente(Base):
 
 
 class EtatDecodeur(str, enum.Enum):
-    EN_ENTREPOT = "EN_ENTREPOT"
-    RESERVE = "RESERVE"  # scanné pour une commande, en attente de validation
+    """Un décodeur n'est connu par son numéro qu'à partir du scan d'une commande.
+
+    Avant, il fait partie de la quantité en stock de l'entrepôt (voir MouvementEntrepot).
+    """
+
+    RESERVE = "RESERVE"  # scanné pour une commande, encore dans l'entrepôt
     CHEZ_PDV = "CHEZ_PDV"
     VENDU = "VENDU"
-    RETIRE = "RETIRE"  # sorti du stock à la main (erreur de saisie, casse, perte)
+    RETIRE = "RETIRE"  # sorti du stock d'un point de vente à la main (casse, perte, retour)
 
 
 class Decodeur(Base):
     __tablename__ = "decodeurs"
     __table_args__ = (
         CheckConstraint(
-            "etat IN ('EN_ENTREPOT', 'RESERVE', 'CHEZ_PDV', 'VENDU', 'RETIRE')", name="ck_decodeurs_etat"
+            "etat IN ('RESERVE', 'CHEZ_PDV', 'VENDU', 'RETIRE')", name="ck_decodeurs_etat"
         ),
         Index("ix_decodeurs_entrepot_etat", "entrepot_id", "etat"),
         Index("ix_decodeurs_pdv_etat", "pdv_id", "etat"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    # Numéro lu sur le code-barres à l'entrée en entrepôt.
+    # Numéro lu sur le code-barres au scan de la commande.
     numero: Mapped[str] = mapped_column(String(30), unique=True)
     # Second numéro facultatif : le rapport Canal+ peut désigner le décodeur par l'un ou l'autre.
     numero_carte: Mapped[str | None] = mapped_column(String(30), unique=True)
-    etat: Mapped[str] = mapped_column(String(20), default=EtatDecodeur.EN_ENTREPOT.value)
+    etat: Mapped[str] = mapped_column(String(20), default=EtatDecodeur.RESERVE.value)
     entrepot_id: Mapped[int | None] = mapped_column(ForeignKey("entrepots.id"))
     pdv_id: Mapped[int | None] = mapped_column(ForeignKey("points_de_vente.id"))
     cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
@@ -132,9 +136,35 @@ class MouvementStock(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant, index=True)
     decodeur_id: Mapped[int] = mapped_column(ForeignKey("decodeurs.id", ondelete="CASCADE"), index=True)
-    type: Mapped[str] = mapped_column(String(20))  # ENTREE | RETRAIT | TRANSFERT | VENTE | ANNULATION_VENTE
+    type: Mapped[str] = mapped_column(String(20))  # TRANSFERT | VENTE | ANNULATION_VENTE | RETRAIT
     entrepot_id: Mapped[int | None] = mapped_column(ForeignKey("entrepots.id"))
     pdv_id: Mapped[int | None] = mapped_column(ForeignKey("points_de_vente.id"))
+    acteur_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
+    commentaire: Mapped[str | None] = mapped_column(String(255))
+
+
+class MouvementEntrepot(Base):
+    """Stock d'un entrepôt, tenu en quantité. Journal en ajout seul : le stock est la somme des quantités.
+
+    ENTREE (+) : livraison reçue. RETRAIT (-) : correction ou perte, avec motif.
+    SORTIE (-) : décodeurs partis chez un point de vente à la validation d'une commande.
+    """
+
+    __tablename__ = "mouvements_entrepot"
+    __table_args__ = (
+        CheckConstraint("type IN ('ENTREE', 'RETRAIT', 'SORTIE')", name="ck_mouvements_entrepot_type"),
+        CheckConstraint(
+            "(type = 'ENTREE' AND quantite > 0) OR (type <> 'ENTREE' AND quantite < 0)",
+            name="ck_mouvements_entrepot_signe",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
+    entrepot_id: Mapped[int] = mapped_column(ForeignKey("entrepots.id"), index=True)
+    type: Mapped[str] = mapped_column(String(10))
+    quantite: Mapped[int] = mapped_column(Integer)
+    commande_id: Mapped[int | None] = mapped_column(ForeignKey("commandes.id", ondelete="SET NULL"))
     acteur_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
     commentaire: Mapped[str | None] = mapped_column(String(255))
 

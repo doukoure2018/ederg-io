@@ -81,8 +81,10 @@ Les migrations sont appliquées automatiquement au démarrage du conteneur `api`
 
 ## Approvisionnement d'un point de vente
 
+Le stock d'un entrepôt est tenu **en quantité** : la logistique saisit le nombre de décodeurs reçus, sans leurs numéros (`mouvements_entrepot` : entrées, retraits avec motif, sorties vers les points de vente). Un décodeur n'est identifié qu'au scan d'une commande.
+
 1. La logistique crée la commande (point de vente, entrepôt, quantité) : état *À préparer*.
-2. Le gestionnaire d'entrepôt scanne les décodeurs ; chacun passe à `RESERVE`. Le compte atteint, il envoie la commande : état *À valider*.
+2. Le gestionnaire d'entrepôt scanne les décodeurs : c'est à ce moment que leur numéro est enregistré. Chacun est pris sur la quantité disponible de l'entrepôt et passe à `RESERVE`. Le compte atteint, il envoie la commande : état *À valider*.
 3. La logistique valide (les décodeurs passent à `CHEZ_PDV`) ou rejette (ils retournent en stock).
 
 Le scan accepte la saisie au clavier, une douchette, ou la caméra du téléphone. La caméra utilise le détecteur de codes-barres du navigateur : disponible sur Chrome Android, pas sur Safari iPhone. Elle exige que l'application soit servie en HTTPS.

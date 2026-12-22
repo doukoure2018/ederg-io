@@ -26,12 +26,8 @@ def lieux(client, logi):
     a = client.post("/api/entrepots", headers=logi, json={"nom": "Entrepôt A"}).json()
     b = client.post("/api/entrepots", headers=logi, json={"nom": "Entrepôt B"}).json()
     pdv = client.post("/api/points-de-vente", headers=logi, json={"numero": "100", "nom": "PDV CENT"}).json()
-    client.post(f"/api/entrepots/{a['id']}/entrees", headers=logi, json={"lignes": [{"numero": n} for n in N[:4]]})
-    client.post(
-        f"/api/entrepots/{b['id']}/entrees",
-        headers=logi,
-        json={"lignes": [{"numero": "SERIE0001", "numero_carte": N[4]}]},
-    )
+    assert client.post(f"/api/entrepots/{a['id']}/entrees", headers=logi, json={"quantite": 4}).status_code == 200
+    assert client.post(f"/api/entrepots/{b['id']}/entrees", headers=logi, json={"quantite": 1}).status_code == 200
     return {"a": a["id"], "b": b["id"], "pdv": pdv["id"]}
 
 
@@ -78,7 +74,7 @@ def test_parcours_complet(client, logi, scan, lieux):
 
     r = client.post(f"/api/commandes/{commande['id']}/valider", headers=logi)
     assert (r.json()["statut"], r.json()["cloture_par"]) == ("VALIDEE", "Logi")
-    assert etats() == {N[0]: "CHEZ_PDV", N[1]: "CHEZ_PDV", N[2]: "EN_ENTREPOT", N[3]: "EN_ENTREPOT", "SERIE0001": "EN_ENTREPOT"}
+    assert etats() == {N[0]: "CHEZ_PDV", N[1]: "CHEZ_PDV"}
 
     pdv = client.get("/api/points-de-vente", headers=logi).json()[0]
     assert (pdv["stock"], pdv["vendus"]) == (2, 0)
@@ -87,6 +83,8 @@ def test_parcours_complet(client, logi, scan, lieux):
     with SessionLocal() as db:
         transferts = db.scalars(select(MouvementStock).where(MouvementStock.type == "TRANSFERT")).all()
         assert len(transferts) == 2 and transferts[0].commentaire == f"Commande n° {commande['id']}"
+    sortie = client.get(f"/api/entrepots/{lieux['a']}/mouvements", headers=logi).json()[0]
+    assert (sortie["type"], sortie["quantite"], sortie["commande_id"]) == ("SORTIE", -2, commande["id"])
     assert client.get("/api/commandes", headers=logi).json() == []
     assert len(client.get("/api/commandes", headers=logi, params={"ouvertes": False}).json()) == 1
     assert client.post(f"/api/commandes/{commande['id']}/valider", headers=logi).status_code == 409
@@ -99,11 +97,8 @@ def test_scans_refuses(client, logi, scan, lieux):
     def code(reponse):
         return reponse.status_code, reponse.json()["detail"]["code"]
 
-    assert code(scanner(client, scan, c2["id"], "99999999999999")) == (404, "DECODEUR_INCONNU")
     assert code(scanner(client, scan, c2["id"], "2,44101E+13")) == (400, "NUMERO_INVALIDE")
-    r = scanner(client, scan, c2["id"], N[4])  # trouvé par son numéro de carte, mais dans l'entrepôt B
-    assert code(r) == (409, "MAUVAIS_ENTREPOT") and "Entrepôt B" in r.json()["detail"]["message"]
-
+    # Un numéro jamais vu est accepté : c'est le scan qui l'enregistre.
     assert scanner(client, scan, c2["id"], N[0]).status_code == 200
     assert code(scanner(client, scan, c2["id"], N[0])) == (409, "DEJA_SCANNE")
     r = scanner(client, scan, c1["id"], N[0])
@@ -111,11 +106,48 @@ def test_scans_refuses(client, logi, scan, lieux):
 
     assert scanner(client, scan, c1["id"], N[1]).status_code == 200
     assert code(scanner(client, scan, c1["id"], N[2])) == (409, "COMMANDE_COMPLETE")
-    # Un décodeur réservé ne peut pas être retiré du stock à la main.
+    # Un décodeur encore en entrepôt ne se retire pas à l'unité.
     with SessionLocal() as db:
         reserve = db.scalar(select(Decodeur.id).where(Decodeur.numero == N[0]))
     r = client.post(f"/api/decodeurs/{reserve}/retirer", headers=logi, json={"motif": "test"})
     assert r.json()["detail"]["code"] == "RETRAIT_IMPOSSIBLE"
+
+
+def test_un_decodeur_deja_livre_ou_vendu_ne_se_rescanne_pas(client, logi, scan, lieux):
+    from tests.test_rapports import importer, rapport, recrue
+
+    c = commander(client, logi, lieux, quantite=2)
+    for numero in N[:2]:
+        scanner(client, scan, c["id"], numero)
+    client.post(f"/api/commandes/{c['id']}/envoyer", headers=scan)
+    client.post(f"/api/commandes/{c['id']}/valider", headers=logi)
+    importer(client, logi, rapport(recrue("100", "PDV CENT", "9001", N[1])))
+
+    suivante = commander(client, logi, lieux, quantite=2)
+    r = scanner(client, scan, suivante["id"], N[0])
+    assert r.json()["detail"]["code"] == "DECODEUR_INDISPONIBLE" and "PDV CENT" in r.json()["detail"]["message"]
+    r = scanner(client, scan, suivante["id"], N[1])
+    assert r.json()["detail"]["code"] == "DECODEUR_INDISPONIBLE" and "vendu" in r.json()["detail"]["message"]
+
+
+def test_on_ne_scanne_pas_plus_que_le_stock(client, logi, scan, lieux):
+    """L'entrepôt B n'a qu'un décodeur : le deuxième scan est refusé, même sur deux commandes."""
+    corps = {"pdv_id": lieux["pdv"], "entrepot_id": lieux["b"], "quantite": 2}
+    c1 = client.post("/api/commandes", headers=logi, json=corps).json()
+    c2 = client.post("/api/commandes", headers=logi, json=corps).json()
+    assert scanner(client, scan, c1["id"], N[0]).status_code == 200
+    for commande in (c1, c2):
+        r = scanner(client, scan, commande["id"], N[1])
+        assert (r.status_code, r.json()["detail"]["code"]) == (409, "STOCK_INSUFFISANT")
+        assert "Entrepôt B" in r.json()["detail"]["message"]
+    entrepot = client.get(f"/api/entrepots/{lieux['b']}", headers=logi).json()
+    assert (entrepot["en_stock"], entrepot["reserves"]) == (0, 1)
+    # Les décodeurs réservés ne peuvent pas être retirés du stock.
+    r = client.post(f"/api/entrepots/{lieux['b']}/retraits", headers=logi, json={"quantite": 1, "motif": "Perdu"})
+    assert r.json()["detail"]["code"] == "STOCK_INSUFFISANT"
+    # Une nouvelle livraison débloque le scan.
+    client.post(f"/api/entrepots/{lieux['b']}/entrees", headers=logi, json={"quantite": 1})
+    assert scanner(client, scan, c1["id"], N[1]).status_code == 200
 
 
 def test_retirer_un_scan(client, logi, scan, lieux):
@@ -123,7 +155,10 @@ def test_retirer_un_scan(client, logi, scan, lieux):
     detail = scanner(client, scan, commande["id"], N[0]).json()
     r = client.delete(f"/api/commandes/{commande['id']}/scans/{detail['decodeurs'][0]['id']}", headers=scan)
     assert r.status_code == 200 and r.json()["scannes"] == 0
-    assert etats()[N[0]] == "EN_ENTREPOT"
+    # Le numéro est oublié et le décodeur redevient disponible.
+    assert etats() == {}
+    entrepot = client.get(f"/api/entrepots/{lieux['a']}", headers=logi).json()
+    assert (entrepot["en_stock"], entrepot["reserves"]) == (4, 0)
     assert client.delete(f"/api/commandes/{commande['id']}/scans/9999", headers=scan).status_code == 404
 
 
@@ -133,6 +168,8 @@ def test_rejet_et_annulation_liberent_les_decodeurs(client, logi, scan, lieux):
     client.post(f"/api/commandes/{prete['id']}/envoyer", headers=scan)
     en_cours = commander(client, logi, lieux, quantite=2)
     scanner(client, scan, en_cours["id"], N[1])
+    entrepot = client.get(f"/api/entrepots/{lieux['a']}", headers=logi).json()
+    assert (entrepot["en_stock"], entrepot["reserves"]) == (2, 2)
 
     assert client.post(f"/api/commandes/{prete['id']}/annuler", headers=scan, json={"motif": "non"}).status_code == 403
     assert client.post(f"/api/commandes/{prete['id']}/annuler", headers=logi, json={"motif": " "}).status_code == 422
@@ -141,7 +178,9 @@ def test_rejet_et_annulation_liberent_les_decodeurs(client, logi, scan, lieux):
     r = client.post(f"/api/commandes/{en_cours['id']}/annuler", headers=logi, json={"motif": "Le DA a renoncé"})
     assert r.json()["statut"] == "ANNULEE"
 
-    assert set(etats().values()) == {"EN_ENTREPOT"}
+    assert etats() == {}
+    entrepot = client.get(f"/api/entrepots/{lieux['a']}", headers=logi).json()
+    assert (entrepot["en_stock"], entrepot["reserves"]) == (4, 0)
     # Les décodeurs libérés peuvent servir à une autre commande.
     suivante = commander(client, logi, lieux, quantite=1)
     assert scanner(client, scan, suivante["id"], N[0]).status_code == 200
@@ -159,7 +198,7 @@ def test_creation_controlee(client, logi, scan, lieux):
 
 
 def test_de_l_entrepot_a_la_vente(client, logi, scan, lieux):
-    """Le cycle entier : entrée, commande, transfert, puis le rapport Canal+ qui constate la vente."""
+    """Le cycle entier : entrée en quantité, commande, scan, transfert, puis le rapport Canal+ qui constate la vente."""
     from tests.test_rapports import importer, rapport, recrue
 
     commande = commander(client, logi, lieux, quantite=1)
@@ -175,4 +214,20 @@ def test_de_l_entrepot_a_la_vente(client, logi, scan, lieux):
     with SessionLocal() as db:
         vendu = db.scalar(select(Decodeur.id).where(Decodeur.numero == N[0]))
     historique = client.get(f"/api/decodeurs/{vendu}/mouvements", headers=logi).json()
-    assert [m["type"] for m in historique] == ["VENTE", "TRANSFERT", "ENTREE"]
+    assert [m["type"] for m in historique] == ["VENTE", "TRANSFERT"]
+
+
+def test_retrait_d_un_decodeur_chez_un_point_de_vente(client, logi, scan, lieux):
+    c = commander(client, logi, lieux, quantite=1)
+    scanner(client, scan, c["id"], N[0])
+    client.post(f"/api/commandes/{c['id']}/envoyer", headers=scan)
+    client.post(f"/api/commandes/{c['id']}/valider", headers=logi)
+    with SessionLocal() as db:
+        livre = db.scalar(select(Decodeur.id).where(Decodeur.numero == N[0]))
+    r = client.post(f"/api/decodeurs/{livre}/retirer", headers=logi, json={"motif": "Cassé chez le DA"})
+    assert r.status_code == 200 and r.json()["etat"] == "RETIRE"
+    pdv = client.get("/api/points-de-vente", headers=logi).json()[0]
+    assert (pdv["stock"], pdv["vendus"]) == (0, 0)
+    # Un décodeur retiré ne revient pas par un scan.
+    suivante = commander(client, logi, lieux, quantite=1)
+    assert scanner(client, scan, suivante["id"], N[0]).json()["detail"]["code"] == "DECODEUR_INDISPONIBLE"

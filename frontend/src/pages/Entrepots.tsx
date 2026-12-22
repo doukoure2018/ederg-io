@@ -45,7 +45,7 @@ export default function Entrepots() {
       {liste !== null && liste.length === 0 && (
         <div className="carte">
           <h2>Aucun entrepôt pour l’instant</h2>
-          <p>Créez un premier entrepôt, puis enregistrez-y les décodeurs reçus.</p>
+          <p>Créez un premier entrepôt, puis saisissez-y le nombre de décodeurs reçus.</p>
           <button className="bouton principal" onClick={() => setEdition('nouveau')}>
             Créer un entrepôt
           </button>

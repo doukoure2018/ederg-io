@@ -47,10 +47,9 @@ export interface PointDeVente {
   vendus: number
 }
 
-export type EtatDecodeur = 'EN_ENTREPOT' | 'RESERVE' | 'CHEZ_PDV' | 'VENDU' | 'RETIRE'
+export type EtatDecodeur = 'RESERVE' | 'CHEZ_PDV' | 'VENDU' | 'RETIRE'
 
 export const LIBELLE_ETAT: Record<EtatDecodeur, string> = {
-  EN_ENTREPOT: 'En entrepôt',
   RESERVE: 'Réservé',
   CHEZ_PDV: 'Chez un point de vente',
   VENDU: 'Vendu',
@@ -78,10 +77,14 @@ export interface Mouvement {
   commentaire: string | null
 }
 
-export interface EntreeBilan {
-  simulation: boolean
-  acceptes: number
-  rejets: { ligne: number; numero: string; motif: string }[]
+export interface MouvementEntrepot {
+  id: number
+  cree_le: string
+  type: 'ENTREE' | 'RETRAIT' | 'SORTIE'
+  quantite: number
+  commande_id: number | null
+  acteur: string | null
+  commentaire: string | null
 }
 
 export interface PdvLigne {

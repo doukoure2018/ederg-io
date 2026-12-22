@@ -43,7 +43,7 @@ def test_tableau_apres_un_rapport(client, logistique, stock):
     importer(client, logistique, rapport_d_hier())
     t = tableau(client, logistique)
 
-    assert t["stock"] == {"en_entrepot": 1, "reserves": 0, "chez_pdv": 2, "vendus": 1}
+    assert t["stock"] == {"en_entrepot": 1, "reserves": 1, "chez_pdv": 2, "vendus": 1}
     assert t["a_faire"]["ecarts_a_traiter"] == 1
     assert t["a_faire"]["jours_sans_rapport"] == 0
 
@@ -80,7 +80,7 @@ def test_seuils_reglables(client, logistique, stock):
 def test_commande_en_cours_signalee_et_entrepot_bas(client, logistique):
     e = client.post("/api/entrepots", headers=logistique, json={"nom": "Entrepôt A"}).json()
     pdv = client.post("/api/points-de-vente", headers=logistique, json={"numero": "100", "nom": "PDV CENT"}).json()
-    client.post(f"/api/entrepots/{e['id']}/entrees", headers=logistique, json={"lignes": [{"numero": A}, {"numero": B}]})
+    client.post(f"/api/entrepots/{e['id']}/entrees", headers=logistique, json={"quantite": 2})
     for numero in (A, B):
         c = client.post("/api/commandes", headers=logistique, json={"pdv_id": pdv["id"], "entrepot_id": e["id"], "quantite": 1}).json()
         client.post(f"/api/commandes/{c['id']}/scans", headers=logistique, json={"numero": numero})

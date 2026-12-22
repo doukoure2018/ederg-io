@@ -58,6 +58,6 @@ def test_champs_facultatifs_envoyes_a_null(client, logistique, admin):
     r = client.post(
         f"/api/entrepots/{e.json()['id']}/entrees",
         headers=logistique,
-        json={"lignes": [{"numero": "24410000001111"}], "commentaire": None, "simulation": True},
+        json={"quantite": 3, "commentaire": None},
     )
     assert r.status_code == 200, r.text

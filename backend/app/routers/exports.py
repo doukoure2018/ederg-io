@@ -18,8 +18,7 @@ router = APIRouter(prefix="/api/exports", tags=["exports"])
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 LIBELLE_ETAT = {
-    "EN_ENTREPOT": "En entrepôt",
-    "RESERVE": "Réservé",
+    "RESERVE": "Réservé en entrepôt",
     "CHEZ_PDV": "Chez un point de vente",
     "VENDU": "Vendu",
     "RETIRE": "Retiré",
