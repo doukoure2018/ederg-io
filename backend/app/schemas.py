@@ -29,7 +29,8 @@ def _nettoyer_optionnel(v: str | None) -> str | None:
 
 Identifiant = Annotated[str, AfterValidator(_normaliser_identifiant)]
 Nom = Annotated[str, AfterValidator(_nettoyer), Field(min_length=2, max_length=120)]
-Telephone = Annotated[str | None, AfterValidator(_nettoyer_optionnel), Field(max_length=30)]
+# La contrainte de longueur vient avant le nettoyage : après lui, une saisie vide vaut None.
+Telephone = Annotated[str | None, Field(max_length=30), AfterValidator(_nettoyer_optionnel)]
 NouveauMotDePasse = Annotated[str, Field(min_length=8, max_length=128)]
 
 
@@ -93,7 +94,7 @@ def _localite(v: str | None) -> str | None:
     return v or None
 
 
-Localite = Annotated[str | None, AfterValidator(_localite), Field(max_length=80)]
+Localite = Annotated[str | None, Field(max_length=80), AfterValidator(_localite)]
 
 
 def _numero_pdv(v: str | None) -> str | None:
@@ -316,7 +317,7 @@ class CommandeCreation(BaseModel):
     pdv_id: int
     entrepot_id: int
     quantite: int = Field(ge=1, le=500)
-    commentaire: Annotated[str | None, AfterValidator(_nettoyer_optionnel), Field(max_length=255)] = None
+    commentaire: Annotated[str | None, Field(max_length=255), AfterValidator(_nettoyer_optionnel)] = None
 
 
 class Scan(BaseModel):
