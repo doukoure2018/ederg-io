@@ -231,3 +231,53 @@ def test_retrait_d_un_decodeur_chez_un_point_de_vente(client, logi, scan, lieux)
     # Un décodeur retiré ne revient pas par un scan.
     suivante = commander(client, logi, lieux, quantite=1)
     assert scanner(client, scan, suivante["id"], N[0]).json()["detail"]["code"] == "DECODEUR_INDISPONIBLE"
+
+
+def test_liste_et_export_des_decodeurs_transferes(client, logi, scan, lieux):
+    from datetime import date, timedelta
+
+    autre = client.post("/api/points-de-vente", headers=logi, json={"numero": "200", "nom": "PDV DEUX CENTS"}).json()
+    livree = commander(client, logi, lieux, quantite=2)
+    for numero in N[:2]:
+        scanner(client, scan, livree["id"], numero)
+    client.post(f"/api/commandes/{livree['id']}/envoyer", headers=scan)
+    client.post(f"/api/commandes/{livree['id']}/valider", headers=logi)
+    seconde = client.post(
+        "/api/commandes", headers=logi, json={"pdv_id": autre["id"], "entrepot_id": lieux["a"], "quantite": 1}
+    ).json()
+    scanner(client, scan, seconde["id"], N[2])
+    client.post(f"/api/commandes/{seconde['id']}/envoyer", headers=scan)
+    client.post(f"/api/commandes/{seconde['id']}/valider", headers=logi)
+    # Scanné mais pas encore validé : ne fait pas partie des décodeurs transférés.
+    en_cours = commander(client, logi, lieux, quantite=1)
+    scanner(client, scan, en_cours["id"], N[3])
+
+    def liste(**params):
+        r = client.get("/api/decodeurs", headers=logi, params={"transferes": True, **params})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    page = liste()
+    assert page["total"] == 3
+    assert {(d["numero"], d["pdv"]["nom"], d["commande_id"]) for d in page["elements"]} == {
+        (N[0], "PDV CENT", livree["id"]),
+        (N[1], "PDV CENT", livree["id"]),
+        (N[2], "PDV DEUX CENTS", seconde["id"]),
+    }
+    assert all(d["transfere_le"] for d in page["elements"])
+    assert liste(pdv_id=autre["id"])["total"] == 1
+    assert liste(recherche=N[1][-4:])["total"] == 1
+    aujourd_hui = date.today()
+    assert liste(du=aujourd_hui.isoformat(), au=aujourd_hui.isoformat())["total"] == 3
+    assert liste(du=(aujourd_hui + timedelta(days=1)).isoformat())["total"] == 0
+    assert liste(au=(aujourd_hui - timedelta(days=1)).isoformat())["total"] == 0
+    assert client.get("/api/decodeurs", headers=logi).json()["total"] == 4
+
+    r = client.get("/api/exports/decodeurs.txt", headers=logi, params={"transferes": True})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
+    assert ".txt" in r.headers["content-disposition"]
+    assert r.text == f"{N[0]}\r\n{N[1]}\r\n{N[2]}\r\n"
+    r = client.get("/api/exports/decodeurs.txt", headers=logi, params={"transferes": True, "pdv_id": autre["id"]})
+    assert r.text == f"{N[2]}\r\n"
+    assert client.get("/api/exports/decodeurs.txt", headers=scan).status_code == 403
+    assert client.get("/api/exports/decodeurs.txt").status_code == 401

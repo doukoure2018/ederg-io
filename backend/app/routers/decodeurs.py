@@ -1,16 +1,23 @@
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Query
 from sqlalchemy import func, select
 
 from app.deps import Db, Gestionnaire, erreur
-from app.models import Decodeur, Entrepot, EtatDecodeur, MouvementStock, PointDeVente, Utilisateur
+from app.models import Commande, CommandeDecodeur, Decodeur, Entrepot, EtatDecodeur, MouvementStock, PointDeVente, Utilisateur
 from app.schemas import DecodeurLu, LieuCourt, MouvementLu, PageDecodeurs, Retrait
 
 router = APIRouter(prefix="/api/decodeurs", tags=["décodeurs"])
 
 
-def _lu(decodeur: Decodeur, entrepot: str | None, pdv: str | None) -> DecodeurLu:
+def _lu(
+    decodeur: Decodeur,
+    entrepot: str | None,
+    pdv: str | None,
+    commande_id: int | None = None,
+    transfere_le: datetime | None = None,
+) -> DecodeurLu:
     return DecodeurLu(
         id=decodeur.id,
         numero=decodeur.numero,
@@ -20,6 +27,48 @@ def _lu(decodeur: Decodeur, entrepot: str | None, pdv: str | None) -> DecodeurLu
         pdv=LieuCourt(id=decodeur.pdv_id, nom=pdv) if decodeur.pdv_id and pdv else None,
         cree_le=decodeur.cree_le,
         modifie_le=decodeur.modifie_le,
+        commande_id=commande_id,
+        transfere_le=transfere_le,
+    )
+
+
+def requete_decodeurs(
+    entrepot_id: int | None = None,
+    pdv_id: int | None = None,
+    etat: EtatDecodeur | None = None,
+    recherche: str | None = None,
+    transferes: bool = False,
+    du: date | None = None,
+    au: date | None = None,
+):
+    """Décodeurs avec leur lieu et la commande validée qui les a remis au point de vente.
+
+    `transferes` écarte ceux qui sont encore en entrepôt ; `du` et `au` bornent la date du transfert.
+    La même requête sert à la liste et aux exports, pour qu'un export contienne ce que l'écran montre.
+    """
+    filtres = []
+    if entrepot_id is not None:
+        filtres.append(Decodeur.entrepot_id == entrepot_id)
+    if pdv_id is not None:
+        filtres.append(Decodeur.pdv_id == pdv_id)
+    if etat is not None:
+        filtres.append(Decodeur.etat == etat.value)
+    if transferes:
+        filtres.append(Decodeur.etat != EtatDecodeur.RESERVE.value)
+    if recherche and recherche.strip():
+        motif = f"%{''.join(recherche.split()).upper()}%"
+        filtres.append(Decodeur.numero.like(motif) | Decodeur.numero_carte.like(motif))
+    if du is not None:
+        filtres.append(Commande.cloture_le >= datetime.combine(du, time.min, tzinfo=timezone.utc))
+    if au is not None:
+        filtres.append(Commande.cloture_le < datetime.combine(au + timedelta(days=1), time.min, tzinfo=timezone.utc))
+    return (
+        select(Decodeur, Entrepot.nom, PointDeVente, Commande.id, Commande.cloture_le)
+        .outerjoin(Entrepot, Entrepot.id == Decodeur.entrepot_id)
+        .outerjoin(PointDeVente, PointDeVente.id == Decodeur.pdv_id)
+        .outerjoin(CommandeDecodeur, CommandeDecodeur.decodeur_id == Decodeur.id)
+        .outerjoin(Commande, (Commande.id == CommandeDecodeur.commande_id) & (Commande.statut == "VALIDEE"))
+        .where(*filtres)
     )
 
 
@@ -31,31 +80,19 @@ def lister(
     pdv_id: int | None = None,
     etat: EtatDecodeur | None = None,
     recherche: str | None = None,
+    transferes: bool = False,
+    du: date | None = None,
+    au: date | None = None,
     page: Annotated[int, Query(ge=1)] = 1,
     taille: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> PageDecodeurs:
-    filtres = []
-    if entrepot_id is not None:
-        filtres.append(Decodeur.entrepot_id == entrepot_id)
-    if pdv_id is not None:
-        filtres.append(Decodeur.pdv_id == pdv_id)
-    if etat is not None:
-        filtres.append(Decodeur.etat == etat.value)
-    if recherche and recherche.strip():
-        motif = f"%{''.join(recherche.split()).upper()}%"
-        filtres.append(Decodeur.numero.like(motif) | Decodeur.numero_carte.like(motif))
-
-    total = db.scalar(select(func.count()).select_from(Decodeur).where(*filtres))
-    lignes = db.execute(
-        select(Decodeur, Entrepot.nom, PointDeVente.nom)
-        .outerjoin(Entrepot, Entrepot.id == Decodeur.entrepot_id)
-        .outerjoin(PointDeVente, PointDeVente.id == Decodeur.pdv_id)
-        .where(*filtres)
-        .order_by(Decodeur.id.desc())
-        .limit(taille)
-        .offset((page - 1) * taille)
+    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au)
+    total = db.scalar(select(func.count()).select_from(requete.subquery()))
+    lignes = db.execute(requete.order_by(Decodeur.id.desc()).limit(taille).offset((page - 1) * taille))
+    return PageDecodeurs(
+        total=total,
+        elements=[_lu(d, e, p.nom if p else None, commande, le) for d, e, p, commande, le in lignes],
     )
-    return PageDecodeurs(total=total, elements=[_lu(d, e, p) for d, e, p in lignes])
 
 
 @router.get("/{decodeur_id}/mouvements")

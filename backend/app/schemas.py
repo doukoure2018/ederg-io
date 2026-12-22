@@ -218,6 +218,9 @@ class DecodeurLu(BaseModel):
     pdv: LieuCourt | None
     cree_le: datetime
     modifie_le: datetime
+    # Commande validée qui a remis le décodeur au point de vente, et date de cette validation.
+    commande_id: int | None = None
+    transfere_le: datetime | None = None
 
 
 class PageDecodeurs(BaseModel):

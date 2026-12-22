@@ -130,7 +130,7 @@ export default function Entrepot() {
                   <td data-libelle="Date">{formatDate.format(new Date(m.cree_le))}</td>
                   <td data-libelle="Mouvement">{LIBELLE_MOUVEMENT[m.type] ?? m.type}</td>
                   <td data-libelle="Quantité" className="nombre">
-                    <span className={m.quantite > 0 ? 'pastille vert' : 'pastille ambre'}>
+                    <span className={m.type === 'ENTREE' ? 'pastille vert' : m.type === 'RETRAIT' ? 'pastille ambre' : 'pastille gris'}>
                       {m.quantite > 0 ? '+' : '−'}
                       {formatNombre.format(Math.abs(m.quantite))}
                     </span>

@@ -1,10 +1,10 @@
 :root {
   color-scheme: light dark;
-  --fond: #f6f5f1;
+  --fond: #eef2f0;
   --surface: #ffffff;
   --encre: #17211f;
   --encre-douce: #5d6966;
-  --trait: #dcdad2;
+  --trait: #d4dcd9;
   --accent: #0f3d3e;
   --accent-survol: #165556;
   --sur-accent: #ffffff;
@@ -14,7 +14,11 @@
   --vert-fond: #e6f3ec;
   --ambre: #855400;
   --ambre-fond: #fbf1dc;
-  --gris-fond: #ecebe6;
+  --gris-fond: #e3e9e6;
+  --barre: #0b2e2f;
+  --sur-barre: #e7f0ee;
+  --sur-barre-doux: #9db8b4;
+  --barre-survol: #17494a;
   --rayon: 10px;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 16px;
@@ -38,6 +42,10 @@
     --ambre: #f0c36b;
     --ambre-fond: #33290f;
     --gris-fond: #252e2d;
+    --barre: #0c1c1b;
+    --sur-barre: #e9ece9;
+    --sur-barre-doux: #8fa39f;
+    --barre-survol: #1c302e;
   }
 }
 
@@ -98,16 +106,37 @@ code {
 
 .coquille {
   min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 15.5rem minmax(0, 1fr);
 }
 
-.entete {
+/* Barre de navigation : latérale sur ordinateur, bandeau repliable sur téléphone. */
+
+.barre {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--barre);
+  color: var(--sur-barre);
+  overflow-y: auto;
+}
+
+.barre-tete {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  padding: 1.25rem 1.25rem 1rem;
+}
+
+.barre-corps {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
   gap: 1.5rem;
-  flex-wrap: wrap;
-  padding: 0.75rem clamp(1rem, 4vw, 2rem);
-  background: var(--surface);
-  border-bottom: 1px solid var(--trait);
+  padding: 0 0.75rem 1rem;
 }
 
 .marque {
@@ -119,57 +148,146 @@ code {
   text-decoration: none;
 }
 
+.barre .marque {
+  color: var(--sur-barre);
+}
+
+.barre .marque img {
+  border-radius: 7px;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.22);
+}
+
 .marque-grande {
   font-size: 1.4rem;
 }
 
+.bouton-menu {
+  display: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--sur-barre);
+  background: transparent;
+  border: 1px solid rgb(255 255 255 / 0.3);
+  border-radius: 8px;
+  min-height: 2.5rem;
+  padding: 0 0.9rem;
+  cursor: pointer;
+}
+
 .navigation {
   display: flex;
-  gap: 0.25rem;
-  flex: 1;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.navigation .groupe {
+  margin: 1.1rem 0 0.3rem;
+  padding: 0 0.75rem;
+  font-size: 0.8rem;
+  color: var(--sur-barre-doux);
+}
+
+.navigation .groupe:first-child {
+  margin-top: 0.25rem;
 }
 
 .navigation a {
-  padding: 0.45rem 0.8rem;
+  padding: 0.55rem 0.75rem;
   border-radius: 8px;
-  color: var(--encre-douce);
+  color: var(--sur-barre);
   text-decoration: none;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .navigation a:hover {
-  background: var(--gris-fond);
+  background: var(--barre-survol);
 }
 
 .navigation a.active {
-  color: var(--accent);
-  background: var(--gris-fond);
+  background: var(--sur-barre);
+  color: var(--barre);
+  font-weight: 700;
+}
+
+.barre :focus-visible {
+  outline-color: var(--sur-barre);
 }
 
 .compte {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
+  padding: 0.9rem 0.75rem 0;
+  border-top: 1px solid rgb(255 255 255 / 0.14);
 }
 
 .compte-identite {
   display: flex;
   flex-direction: column;
-  line-height: 1.25;
-  margin-right: 0.5rem;
-  text-align: right;
+  line-height: 1.3;
 }
 
 .compte-identite span {
   font-size: 0.8rem;
-  color: var(--encre-douce);
+  color: var(--sur-barre-doux);
+}
+
+.compte-actions {
+  display: flex;
+  gap: 1rem;
+  margin-top: 0.6rem;
+  font-size: 0.9rem;
+}
+
+.compte-actions a,
+.compte-actions button {
+  font: inherit;
+  color: var(--sur-barre);
+  background: none;
+  border: none;
+  padding: 0.25rem 0;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
 }
 
 .contenu {
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: clamp(1rem, 4vw, 2rem);
+  width: 100%;
+  max-width: 1180px;
+  padding: clamp(1rem, 3vw, 2.25rem);
+}
+
+@media (max-width: 899px) {
+  .coquille {
+    display: block;
+  }
+
+  .barre {
+    height: auto;
+    z-index: 5;
+    overflow: visible;
+  }
+
+  .barre-tete {
+    padding: 0.6rem 1rem;
+  }
+
+  .bouton-menu {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .barre-corps {
+    display: none;
+    padding: 0 0.75rem 1rem;
+    max-height: calc(100dvh - 3.75rem);
+    overflow-y: auto;
+  }
+
+  .barre.ouverte .barre-corps {
+    display: flex;
+  }
+
+  .navigation a {
+    padding: 0.75rem;
+  }
 }
 
 .titre-page {
@@ -254,7 +372,7 @@ select:disabled {
   cursor: pointer;
 }
 
-.case input {
+.case input[type='checkbox'] {
   width: 1.1rem;
   height: 1.1rem;
   accent-color: var(--accent);
@@ -404,13 +522,18 @@ select:disabled {
 }
 
 .tableau .actions {
-  display: flex;
-  gap: 0.4rem;
-  justify-content: flex-end;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.tableau .actions .bouton + .bouton {
+  margin-left: 0.4rem;
 }
 
 .pastille {
   display: inline-block;
+  background: var(--gris-fond);
+  color: var(--encre-douce);
   padding: 0.15rem 0.6rem;
   border-radius: 999px;
   font-size: 0.8rem;
@@ -494,10 +617,6 @@ select:disabled {
 /* Téléphone : chaque compte devient une fiche, les actions prennent toute la largeur. */
 
 @media (max-width: 720px) {
-  .compte-identite {
-    display: none;
-  }
-
   .tableau thead {
     position: absolute;
     width: 1px;
@@ -534,8 +653,8 @@ select:disabled {
   }
 
   .tableau .actions {
-    justify-content: flex-start;
-    flex-wrap: wrap;
+    text-align: left;
+    white-space: normal;
     padding-top: 0.6rem;
   }
 
@@ -595,6 +714,11 @@ select:disabled {
 .tableau a {
   color: var(--accent);
   font-weight: 600;
+  text-decoration: none;
+}
+
+.tableau a:hover {
+  text-decoration: underline;
 }
 
 textarea {
@@ -670,10 +794,6 @@ input[type='file'] {
 }
 
 /* Rapports et écarts */
-
-.navigation {
-  flex-wrap: wrap;
-}
 
 .pastille.rouge {
   background: var(--rouge-fond);
@@ -876,4 +996,130 @@ a.tuile:hover {
 
 .section-titre h2 {
   margin: 0;
+}
+
+/* Finitions communes à toutes les pages */
+
+a {
+  color: var(--accent);
+  text-underline-offset: 0.15em;
+}
+
+.alerte a,
+.succes a {
+  color: inherit;
+}
+
+h1 {
+  letter-spacing: -0.015em;
+}
+
+.plein-ecran {
+  background: var(--barre);
+}
+
+.tableau thead th {
+  background: color-mix(in srgb, var(--gris-fond) 55%, var(--surface));
+  font-weight: 600;
+}
+
+.tableau tbody tr:hover td {
+  background: color-mix(in srgb, var(--gris-fond) 40%, var(--surface));
+}
+
+.tableau code {
+  font-size: 0.9rem;
+}
+
+.chiffres {
+  gap: 0;
+  background: var(--surface);
+  border: 1px solid var(--trait);
+  border-radius: var(--rayon);
+  overflow: hidden;
+}
+
+.chiffres div {
+  flex: 1 1 9rem;
+  padding: 0.85rem 1.1rem;
+  border-right: 1px solid var(--trait);
+}
+
+.chiffres div:last-child {
+  border-right: none;
+}
+
+.filtres .periode {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--encre-douce);
+  font-size: 0.925rem;
+  white-space: nowrap;
+}
+
+.filtres .periode input {
+  width: auto;
+}
+
+.bouton:disabled {
+  cursor: not-allowed;
+}
+
+.modale {
+  box-shadow: 0 24px 60px rgb(8 30 30 / 0.28);
+}
+
+@media (max-width: 720px) {
+  /* Deux tuiles par ligne : le tableau de bord tient sur un écran de téléphone. */
+  .grille {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .tuile {
+    padding: 0.75rem 0.85rem;
+  }
+
+  .tuile strong {
+    font-size: 1.4rem;
+  }
+
+  .chiffres div {
+    flex-basis: 50%;
+    border-bottom: 1px solid var(--trait);
+  }
+
+  .titre-page .rangee,
+  .titre-page .rangee .bouton {
+    flex: 1 1 auto;
+  }
+
+  .tableau tbody tr:hover td {
+    background: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
+
+@media (max-width: 720px) {
+  /* Filtres empilés : chaque champ prend toute la largeur, les deux dates se partagent une ligne. */
+  .filtres select,
+  .filtres input[type='search'] {
+    flex: 1 1 100%;
+  }
+
+  .filtres .periode {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+
+  .filtres .periode input {
+    flex: 1 1 8rem;
+    min-width: 0;
+  }
 }

@@ -10,6 +10,7 @@ import Entrepot from './pages/Entrepot'
 import Entrepots from './pages/Entrepots'
 import MotDePasse from './pages/MotDePasse'
 import PointDeVente from './pages/PointDeVente'
+import Decodeurs from './pages/Decodeurs'
 import PointsDeVente from './pages/PointsDeVente'
 import Rapport from './pages/Rapport'
 import Rapports from './pages/Rapports'
@@ -38,6 +39,7 @@ export default function App() {
             <Route path="entrepots/:id" element={<Entrepot />} />
             <Route path="points-de-vente" element={<PointsDeVente />} />
             <Route path="points-de-vente/:id" element={<PointDeVente />} />
+            <Route path="decodeurs" element={<Decodeurs />} />
             <Route path="rapports" element={<Rapports />} />
             <Route path="rapports/:id" element={<Rapport />} />
             <Route path="ecarts" element={<Ecarts />} />

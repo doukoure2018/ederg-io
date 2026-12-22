@@ -12,6 +12,7 @@ from sqlalchemy.orm import aliased
 
 from app.deps import Db, Gestionnaire
 from app.models import Decodeur, Entrepot, EtatDecodeur, ImportRapport, PointDeVente, Recrutement
+from app.routers.decodeurs import requete_decodeurs
 from app.routers.tableau import activite_par_pdv
 
 router = APIRouter(prefix="/api/exports", tags=["exports"])
@@ -92,30 +93,43 @@ def decodeurs(
     etat: EtatDecodeur | None = None,
     entrepot_id: int | None = None,
     pdv_id: int | None = None,
+    recherche: str | None = None,
+    transferes: bool = False,
+    du: date | None = None,
+    au: date | None = None,
 ) -> Response:
-    filtres = []
-    if etat is not None:
-        filtres.append(Decodeur.etat == etat.value)
-    if entrepot_id is not None:
-        filtres.append(Decodeur.entrepot_id == entrepot_id)
-    if pdv_id is not None:
-        filtres.append(Decodeur.pdv_id == pdv_id)
-    lignes = db.execute(
-        select(Decodeur, Entrepot.nom, PointDeVente.numero, PointDeVente.nom)
-        .outerjoin(Entrepot, Entrepot.id == Decodeur.entrepot_id)
-        .outerjoin(PointDeVente, PointDeVente.id == Decodeur.pdv_id)
-        .where(*filtres)
-        .order_by(Decodeur.id)
-        .limit(200_000)
-    )
+    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au)
+    lignes = db.execute(requete.order_by(Decodeur.id).limit(200_000))
     return _classeur(
         "decodeurs",
         "Décodeurs",
-        ["Numéro", "N° de carte", "État", "Entrepôt", "N° point de vente", "Point de vente", "Entré le", "Modifié le"],
+        ["Numéro", "N° de carte", "État", "Entrepôt", "N° point de vente", "Point de vente", "Commande n°", "Transféré le"],
         [
-            [d.numero, d.numero_carte, LIBELLE_ETAT.get(d.etat, d.etat), entrepot, numero, pdv, d.cree_le, d.modifie_le]
-            for d, entrepot, numero, pdv in lignes
+            [d.numero, d.numero_carte, LIBELLE_ETAT.get(d.etat, d.etat), entrepot, p.numero if p else None, p.nom if p else None, commande, le]
+            for d, entrepot, p, commande, le in lignes
         ],
+    )
+
+
+@router.get("/decodeurs.txt")
+def decodeurs_txt(
+    db: Db,
+    _: Gestionnaire,
+    etat: EtatDecodeur | None = None,
+    entrepot_id: int | None = None,
+    pdv_id: int | None = None,
+    recherche: str | None = None,
+    transferes: bool = False,
+    du: date | None = None,
+    au: date | None = None,
+) -> Response:
+    """Fichier texte : un numéro de décodeur par ligne, rien d'autre."""
+    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au)
+    numeros = [d.numero for d, *_ in db.execute(requete.order_by(Decodeur.id).limit(200_000))]
+    return Response(
+        "".join(f"{n}\r\n" for n in numeros),
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="decodeurs_{date.today().isoformat()}.txt"'},
     )
 
 

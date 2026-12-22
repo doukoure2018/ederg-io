@@ -65,6 +65,8 @@ export interface Decodeur {
   pdv: { id: number; nom: string } | null
   cree_le: string
   modifie_le: string
+  commande_id: number | null
+  transfere_le: string | null
 }
 
 export interface Mouvement {
