@@ -11,7 +11,6 @@ import Ecarts from './pages/Ecarts'
 import Entrepot from './pages/Entrepot'
 import Entrepots from './pages/Entrepots'
 import MotDePasse from './pages/MotDePasse'
-import Objectifs from './pages/Objectifs'
 import PointDeVente from './pages/PointDeVente'
 import Decodeurs from './pages/Decodeurs'
 import PointsDeVente from './pages/PointsDeVente'
@@ -49,8 +48,6 @@ export default function App() {
             <Route path="rapports" element={<Rapports />} />
             <Route path="rapports/:id" element={<Rapport />} />
             <Route path="ecarts" element={<Ecarts />} />
-            <Route path="objectifs" element={<Objectifs />} />
-            <Route path="objectifs/:id" element={<Objectifs />} />
           </>
         )}
         {utilisateur.role === 'ADMIN' && <Route path="utilisateurs" element={<Utilisateurs />} />}

@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from app.config import get_settings
 from app.deps import Db
-from app.routers import auth, commandes, decodeurs, entrepots, exports, objectifs, points_de_vente, rapports, tableau, utilisateurs
+from app.routers import auth, commandes, decodeurs, entrepots, exports, points_de_vente, rapports, tableau, utilisateurs
 
 app = FastAPI(title="EDERG Stock", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
@@ -46,6 +46,5 @@ app.include_router(points_de_vente.router)
 app.include_router(decodeurs.router)
 app.include_router(rapports.router)
 app.include_router(commandes.router)
-app.include_router(objectifs.router)
 app.include_router(tableau.router)
 app.include_router(exports.router)

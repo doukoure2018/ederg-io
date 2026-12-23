@@ -20,6 +20,7 @@ from app.models import (
     maintenant,
 )
 from app.rapport import RapportLu, analyser
+from app.stock_pdv import ventes_sur_depart
 from app.schemas import (
     ImportBilan,
     ImportLu,
@@ -85,13 +86,23 @@ def _rapprocher(db: Session, import_: ImportRapport, rapport: RapportLu, acteur:
         for p in db.scalars(select(PointDeVente).where(PointDeVente.numero.in_({r.numdist for r in rapport.recrues})))
     }
 
+    # Reste du stock de départ de chaque point de vente : une vente dont la carte est inconnue du
+    # système le consomme. Quand il est épuisé, la carte inconnue redevient un écart.
+    deja = ventes_sur_depart(db)
+    restants = {p.id: max(0, p.stock_depart - deja.get(p.id, 0)) for p in pdvs.values()}
+
     resultats = []
     for recrue in rapport.recrues:
         pdv = pdvs.get(recrue.numdist)
         decodeur = decodeurs.get(recrue.numcarte)
-        ecart, stock_modifie = None, False
+        ecart, stock_modifie, sur_stock_depart = None, False, False
         if decodeur is None:
-            ecart = "CARTE_INCONNUE"
+            jour = recrue.date_vente.date() if recrue.date_vente else import_.date_debut
+            if pdv and pdv.stock_depart_le and jour >= pdv.stock_depart_le and restants[pdv.id] > 0:
+                restants[pdv.id] -= 1
+                sur_stock_depart = True
+            else:
+                ecart = "CARTE_INCONNUE"
         elif decodeur.etat == CHEZ_PDV:
             decodeur.etat = VENDU
             stock_modifie = True
@@ -126,6 +137,7 @@ def _rapprocher(db: Session, import_: ImportRapport, rapport: RapportLu, acteur:
                 date_vente=recrue.date_vente,
                 decodeur_id=decodeur.id if decodeur else None,
                 stock_modifie=stock_modifie,
+                sur_stock_depart=sur_stock_depart,
                 ecart=ecart,
             )
         )
@@ -360,6 +372,7 @@ def _recrutements(db: Session, *filtres) -> list[RecrutementLu]:
             decodeur_id=r.decodeur_id,
             detenteur=nom_detenteur,
             ecart=r.ecart,
+            sur_stock_depart=r.sur_stock_depart,
             traite_le=r.traite_le,
             traite_par=traite_par,
             note=r.note,

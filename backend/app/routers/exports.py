@@ -15,8 +15,8 @@ from app.deps import Db, Gestionnaire
 from app.fichiers import sans_accents
 from app.models import Decodeur, Entrepot, EtatDecodeur, ImportRapport, PointDeVente, Recrutement
 from app.routers.decodeurs import requete_decodeurs
-from app.routers import objectifs as objectifs_
 from app.routers.tableau import activite_par_pdv
+from app.stock_pdv import StockPdv, stocks_pdv
 
 router = APIRouter(prefix="/api/exports", tags=["exports"])
 
@@ -70,22 +70,26 @@ def _classeur(nom: str, titre: str, entetes: list[str], lignes: list[list]) -> R
 
 @router.get("/stock-pdv")
 def stock_pdv(db: Db, _: Gestionnaire) -> Response:
-    chez_pdv, vendu = EtatDecodeur.CHEZ_PDV.value, EtatDecodeur.VENDU.value
-    lignes = db.execute(
-        select(
-            PointDeVente,
-            func.coalesce(func.sum(case((Decodeur.etat == chez_pdv, 1), else_=0)), 0),
-            func.coalesce(func.sum(case((Decodeur.etat == vendu, 1), else_=0)), 0),
-        )
-        .outerjoin(Decodeur, Decodeur.pdv_id == PointDeVente.id)
-        .group_by(PointDeVente.id)
-        .order_by(func.lower(PointDeVente.nom))
-    )
+    stocks = stocks_pdv(db)
+    pdvs = db.scalars(select(PointDeVente).order_by(func.lower(PointDeVente.nom)))
     return _classeur(
         "stock_points_de_vente",
         "Stock par point de vente",
-        ["Numéro", "Point de vente", "Localité", "Actif", "Stock", "Vendus"],
-        [[p.numero, p.nom, p.localite, "Oui" if p.actif else "Non", int(s), int(v)] for p, s, v in lignes],
+        ["Numéro", "Point de vente", "Localité", "Actif", "Stock", "dont sans numéro", "Vendus", "Stock de départ", "Situation du"],
+        [
+            [
+                p.numero,
+                p.nom,
+                p.localite,
+                "Oui" if p.actif else "Non",
+                stocks.get(p.id, StockPdv()).stock,
+                stocks.get(p.id, StockPdv()).sans_numero,
+                stocks.get(p.id, StockPdv()).vendus,
+                p.stock_depart,
+                p.stock_depart_le,
+            ]
+            for p in pdvs
+        ],
     )
 
 
@@ -133,29 +137,6 @@ def decodeurs_txt(
         "".join(f"{n}\r\n" for n in numeros),
         media_type="text/plain; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="decodeurs_{date.today().isoformat()}.txt"'},
-    )
-
-
-@router.get("/objectifs/{campagne_id}")
-def objectifs(campagne_id: int, db: Db, _: Gestionnaire) -> Response:
-    campagne = objectifs_._campagne(db, campagne_id)
-    lignes = objectifs_._lignes(db, campagne)
-    return _classeur(
-        "objectifs_" + (re.sub(r"[^a-z0-9]+", "-", sans_accents(campagne.nom).lower()).strip("-") or "campagne"),
-        campagne.nom,
-        ["N° point de vente", "Point de vente", "Localité", "Objectif", "Réalisé", "Reste à faire", "Atteint (%)"],
-        [
-            [
-                l.numero,
-                l.nom,
-                l.localite,
-                l.objectif,
-                l.realise,
-                max(l.objectif - l.realise, 0),
-                round(100 * l.realise / l.objectif) if l.objectif else None,
-            ]
-            for l in lignes
-        ],
     )
 
 

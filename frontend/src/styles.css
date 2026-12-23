@@ -1667,3 +1667,13 @@ circle.serie-4 { stroke: var(--serie-4); }
 .a-faire-detail {
   display: block;
 }
+
+.panneaux.deux {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+}
+
+@media (max-width: 1100px) {
+  .panneaux.deux {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

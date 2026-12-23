@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { api, formatNombre, messageErreur, type PdvImportBilan, type PointDeVente } from '../api'
+import { api, formatNombre, jour, messageErreur, type PdvImportBilan, type PointDeVente, type StockDepartBilan } from '../api'
 import BoutonExport from '../components/BoutonExport'
 import Modale from '../components/Modale'
 
-type Dialogue = { type: 'nouveau' } | { type: 'edition'; pdv: PointDeVente } | { type: 'import' }
+type Dialogue = { type: 'nouveau' } | { type: 'edition'; pdv: PointDeVente } | { type: 'import' } | { type: 'stock' }
 
 export default function PointsDeVente() {
   const [liste, setListe] = useState<PointDeVente[] | null>(null)
@@ -52,6 +52,9 @@ export default function PointsDeVente() {
         <h1>Points de vente</h1>
         <div className="rangee">
           <BoutonExport chemin="/api/exports/stock-pdv" />
+          <button className="bouton discret" onClick={() => setDialogue({ type: 'stock' })}>
+            Importer le stock de départ
+          </button>
           <button className="bouton discret" onClick={() => setDialogue({ type: 'import' })}>
             Importer une liste
           </button>
@@ -174,6 +177,18 @@ export default function PointsDeVente() {
           }}
         />
       )}
+      {dialogue?.type === 'stock' && (
+        <ImportStock
+          onFermer={() => setDialogue(null)}
+          onImporte={(bilan) => {
+            setDialogue(null)
+            setMessage(
+              `Stock de départ enregistré au ${jour(bilan.date_situation)} : ${bilan.retenus} points de vente, ${formatNombre.format(bilan.total)} décodeurs, ${bilan.anomalies.length} ligne(s) écartée(s).`,
+            )
+            charger()
+          }}
+        />
+      )}
       {dialogue?.type === 'import' && (
         <ImportPdv
           onFermer={() => setDialogue(null)}
@@ -196,6 +211,7 @@ function FormulairePdv(props: { pdv?: PointDeVente; onFermer: () => void; onEnre
   const [nom, setNom] = useState(pdv?.nom ?? '')
   const [localite, setLocalite] = useState(pdv?.localite ?? '')
   const [actif, setActif] = useState(pdv?.actif ?? true)
+  const [depart, setDepart] = useState(String(pdv?.stock_depart ?? 0))
   const [erreur, setErreur] = useState('')
   const [envoi, setEnvoi] = useState(false)
 
@@ -205,7 +221,7 @@ function FormulairePdv(props: { pdv?: PointDeVente; onFermer: () => void; onEnre
     setEnvoi(true)
     const corps = { numero: numero.trim() || null, nom, localite: localite || null }
     try {
-      if (pdv) await api(`/api/points-de-vente/${pdv.id}`, { method: 'PATCH', body: { ...corps, actif } })
+      if (pdv) await api(`/api/points-de-vente/${pdv.id}`, { method: 'PATCH', body: { ...corps, actif, stock_depart: Number(depart) } })
       else await api('/api/points-de-vente', { method: 'POST', body: corps })
       props.onEnregistre()
     } catch (err) {
@@ -238,6 +254,17 @@ function FormulairePdv(props: { pdv?: PointDeVente; onFermer: () => void; onEnre
           Localité (facultatif)
           <input value={localite} onChange={(e) => setLocalite(e.target.value)} maxLength={80} />
         </label>
+        {pdv && (
+          <label className="champ">
+            Stock de départ (décodeurs sans numéro)
+            <input type="number" inputMode="numeric" min={0} max={100000} value={depart} onChange={(e) => setDepart(e.target.value)} required />
+            <span className="aide">
+              {pdv.stock_depart_le
+                ? `Situation du ${jour(pdv.stock_depart_le)}. Il en reste ${pdv.sans_numero} après les ventes du rapport.`
+                : 'Ce que le point de vente détenait avant la mise en service. Laissez 0 s’il n’avait rien.'}
+            </span>
+          </label>
+        )}
         {pdv && (
           <label className="case">
             <input type="checkbox" checked={actif} onChange={(e) => setActif(e.target.checked)} />
@@ -386,6 +413,127 @@ function ImportPdv(props: { onFermer: () => void; onImporte: (bilan: PdvImportBi
             </button>
             <button className="bouton principal" disabled={envoi || aEcrire === 0} onClick={() => envoyer(false)}>
               {envoi ? 'Import…' : aEcrire === 0 ? 'Rien à importer' : `Importer ${aEcrire} point(s) de vente`}
+            </button>
+          </div>
+        </>
+      )}
+    </Modale>
+  )
+}
+
+function ImportStock(props: { onFermer: () => void; onImporte: (bilan: StockDepartBilan) => void }) {
+  const [fichier, setFichier] = useState<File | null>(null)
+  const [situation, setSituation] = useState(new Date().toISOString().slice(0, 10))
+  const [apercu, setApercu] = useState<StockDepartBilan | null>(null)
+  const [erreur, setErreur] = useState('')
+  const [envoi, setEnvoi] = useState(false)
+
+  async function envoyer(simulation: boolean) {
+    if (!fichier) return
+    setErreur('')
+    setEnvoi(true)
+    const corps = new FormData()
+    corps.append('fichier', fichier)
+    corps.append('date_situation', situation)
+    corps.append('simulation', String(simulation))
+    try {
+      const bilan = await api<StockDepartBilan>('/api/points-de-vente/stock-depart', { method: 'POST', body: corps })
+      if (simulation) setApercu(bilan)
+      else props.onImporte(bilan)
+    } catch (err) {
+      setErreur(messageErreur(err))
+    } finally {
+      setEnvoi(false)
+    }
+  }
+
+  return (
+    <Modale titre="Importer le stock de départ des points de vente" onFermer={props.onFermer} large>
+      {apercu === null ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            envoyer(true)
+          }}
+        >
+          <label className="champ">
+            Situation au
+            <input type="date" value={situation} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setSituation(e.target.value)} required />
+            <span className="aide">
+              Le jour où ces quantités ont été relevées. Les ventes du rapport Canal+ à partir de ce jour seront
+              retirées de ce stock.
+            </span>
+          </label>
+          <label className="champ">
+            Fichier Excel (.xlsx) ou CSV
+            <input type="file" accept=".xlsx,.csv" onChange={(e) => setFichier(e.target.files?.[0] ?? null)} required />
+            <span className="aide">
+              Une ligne d’en-tête avec NO (numéro du point de vente), DA (nom) et G (nombre de décodeurs détenus). Les
+              autres colonnes sont ignorées. Seuls les points de vente du fichier sont modifiés.
+            </span>
+          </label>
+          {erreur && (
+            <p className="alerte" role="alert">
+              {erreur}
+            </p>
+          )}
+          <div className="modale-actions">
+            <button type="button" className="bouton discret" onClick={props.onFermer}>
+              Annuler
+            </button>
+            <button className="bouton principal" disabled={envoi || !fichier}>
+              {envoi ? 'Lecture…' : 'Voir l’aperçu'}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <p>
+            {formatNombre.format(apercu.lignes_lues)} lignes lues dans <strong>{fichier?.name}</strong>, quantité prise
+            dans la colonne « {apercu.colonne} », situation au {jour(apercu.date_situation)}. Rien n’est encore écrit.
+          </p>
+          <dl className="chiffres">
+            <div>
+              <dt>Points de vente retenus</dt>
+              <dd>{apercu.retenus}</dd>
+            </div>
+            <div>
+              <dt>Décodeurs au total</dt>
+              <dd>{formatNombre.format(apercu.total)}</dd>
+            </div>
+            <div>
+              <dt>Stocks qui changent</dt>
+              <dd>{apercu.modifies.length}</dd>
+            </div>
+            <div>
+              <dt>Lignes écartées</dt>
+              <dd>{apercu.anomalies.length}</dd>
+            </div>
+          </dl>
+          {apercu.anomalies.length > 0 && (
+            <>
+              <p className="alerte ambre">Ces lignes ne seront pas importées :</p>
+              <ul className="liste-bilan">
+                {apercu.anomalies.map((a) => (
+                  <li key={a.ligne}>
+                    Ligne {a.ligne} · {a.numero && <code>{a.numero}</code>} {a.nom}
+                    <div className="muet">{a.motif}</div>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {erreur && (
+            <p className="alerte" role="alert">
+              {erreur}
+            </p>
+          )}
+          <div className="modale-actions">
+            <button className="bouton discret" onClick={() => setApercu(null)}>
+              Modifier
+            </button>
+            <button className="bouton principal" disabled={envoi || apercu.retenus === 0} onClick={() => envoyer(false)}>
+              {envoi ? 'Import…' : apercu.retenus === 0 ? 'Rien à importer' : `Enregistrer le stock de ${apercu.retenus} points de vente`}
             </button>
           </div>
         </>

@@ -156,6 +156,8 @@ class EntrepotModification(BaseModel):
     nom: NomLieu | None = None
     localite: Localite = None
     actif: bool | None = None
+    # Corrige à la main le stock de départ ; la situation est alors datée d'aujourd'hui si elle ne l'était pas.
+    stock_depart: int | None = Field(default=None, ge=0, le=100_000)
 
 
 class PdvLu(BaseModel):
@@ -164,8 +166,11 @@ class PdvLu(BaseModel):
     nom: str
     localite: str | None
     actif: bool
-    stock: int
+    stock: int  # tout ce que le point de vente détient : décodeurs numérotés + reste du stock de départ
     vendus: int
+    sans_numero: int = 0  # dans `stock`, la part qui vient du stock de départ
+    stock_depart: int = 0
+    stock_depart_le: date | None = None
 
 
 class PdvCreation(BaseModel):
@@ -179,6 +184,8 @@ class PdvModification(BaseModel):
     nom: NomLieu | None = None
     localite: Localite = None
     actif: bool | None = None
+    # Corrige à la main le stock de départ ; la situation est alors datée d'aujourd'hui si elle ne l'était pas.
+    stock_depart: int | None = Field(default=None, ge=0, le=100_000)
 
 
 class PdvLigne(BaseModel):
@@ -333,6 +340,7 @@ class RecrutementLu(BaseModel):
     decodeur_id: int | None
     detenteur: str | None
     ecart: str | None
+    sur_stock_depart: bool = False
     traite_le: datetime | None
     traite_par: str | None
     note: str | None
@@ -462,49 +470,19 @@ class TableauDeBord(BaseModel):
     meilleurs_pdvs: list[ActivitePdv]
 
 
-class CampagneLue(BaseModel):
-    id: int
-    nom: str
-    date_debut: date
-    date_fin: date
-    nom_fichier: str | None
-    importe_par: str | None
-    importe_le: datetime
-    nb_pdv: int  # points de vente qui ont un objectif supérieur à zéro
-    objectif: int
-    realise: int
-    # Dernier jour de la période couvert par un rapport Canal+ importé : au-delà, le réalisé n'est pas connu.
-    rapports_jusquau: date | None
-
-
-class ObjectifLigne(BaseModel):
-    pdv_id: int
-    numero: str | None
-    nom: str
-    localite: str | None
-    objectif: int
-    realise: int
-
-
-class CampagneDetail(CampagneLue):
-    lignes: list[ObjectifLigne]
-
-
-class ObjectifModifie(BaseModel):
+class StockDepartModifie(BaseModel):
     numero: str
     nom: str
     avant: int
     apres: int
 
 
-class ObjectifsImportBilan(BaseModel):
+class StockDepartBilan(BaseModel):
     simulation: bool
-    campagne_id: int | None
-    remplace: bool  # une campagne du même nom existe : ses objectifs sont remplacés par ceux du fichier
-    colonne: str  # en-tête de la colonne lue comme objectif
+    colonne: str  # en-tête de la colonne lue comme quantité
+    date_situation: date
     lignes_lues: int
     retenus: int
-    objectif_total: int
-    modifies: list[ObjectifModifie]
-    retires: list[PdvLigne]  # présents dans la campagne existante mais absents du fichier
+    total: int
+    modifies: list[StockDepartModifie]  # points de vente dont le stock de départ change
     anomalies: list[PdvAnomalie]

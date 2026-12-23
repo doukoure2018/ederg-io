@@ -103,12 +103,17 @@ class PointDeVente(Base):
     """Point de vente (DA). `numero` est le NUMDIST de Canal+ : la clé du rapprochement avec le rapport."""
 
     __tablename__ = "points_de_vente"
+    __table_args__ = (CheckConstraint("stock_depart >= 0", name="ck_points_de_vente_stock_depart"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     numero: Mapped[str | None] = mapped_column(String(20), unique=True)
     nom: Mapped[str] = mapped_column(String(150))
     localite: Mapped[str | None] = mapped_column(String(80))
     actif: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Décodeurs que le point de vente détenait déjà à la date de la situation, connus en quantité
+    # seulement (pas de numéros). Les ventes de cartes inconnues du système les consomment.
+    stock_depart: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    stock_depart_le: Mapped[date | None] = mapped_column(Date)
     cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
     modifie_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant, onupdate=maintenant)
 
@@ -257,6 +262,9 @@ class Recrutement(Base):
     decodeur_id: Mapped[int | None] = mapped_column(ForeignKey("decodeurs.id", ondelete="SET NULL"))
     # Vrai si cet import a fait passer le décodeur à VENDU : c'est ce qu'une annulation doit défaire.
     stock_modifie: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Vrai si la carte est inconnue du système mais que le point de vente avait encore du stock de départ :
+    # la vente est imputée à ce stock, ce n'est pas un écart.
+    sur_stock_depart: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     ecart: Mapped[str | None] = mapped_column(String(30), index=True)
     traite_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     traite_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
@@ -300,36 +308,6 @@ class CommandeDecodeur(Base):
     decodeur_id: Mapped[int] = mapped_column(ForeignKey("decodeurs.id", ondelete="CASCADE"), index=True)
     scanne_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
     scanne_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
-
-
-class CampagneObjectifs(Base):
-    """Une campagne d'objectifs de recrutements (ex. « ACTE 2 ») sur une période, importée d'un fichier."""
-
-    __tablename__ = "campagnes_objectifs"
-    __table_args__ = (CheckConstraint("date_fin >= date_debut", name="ck_campagnes_objectifs_periode"),)
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    nom: Mapped[str] = mapped_column(String(80), unique=True)
-    date_debut: Mapped[date] = mapped_column(Date)
-    date_fin: Mapped[date] = mapped_column(Date)
-    nom_fichier: Mapped[str | None] = mapped_column(String(255))
-    importe_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
-    importe_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
-
-
-class ObjectifPdv(Base):
-    """L'objectif d'un point de vente dans une campagne : un nombre de recrutements à atteindre."""
-
-    __tablename__ = "objectifs_pdv"
-    __table_args__ = (
-        UniqueConstraint("campagne_id", "pdv_id", name="uq_objectifs_pdv_campagne_pdv"),
-        CheckConstraint("objectif >= 0", name="ck_objectifs_pdv_positif"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    campagne_id: Mapped[int] = mapped_column(ForeignKey("campagnes_objectifs.id", ondelete="CASCADE"), index=True)
-    pdv_id: Mapped[int] = mapped_column(ForeignKey("points_de_vente.id", ondelete="CASCADE"))
-    objectif: Mapped[int] = mapped_column(Integer)
 
 
 class Parametre(Base):

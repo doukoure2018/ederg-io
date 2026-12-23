@@ -43,8 +43,12 @@ export interface PointDeVente {
   nom: string
   localite: string | null
   actif: boolean
+  /** Tout ce que le point de vente détient : décodeurs numérotés + reste du stock de départ. */
   stock: number
   vendus: number
+  sans_numero: number
+  stock_depart: number
+  stock_depart_le: string | null
 }
 
 export type EtatDecodeur = 'RESERVE' | 'CHEZ_PDV' | 'VENDU' | 'RETIRE'
@@ -149,6 +153,7 @@ export interface Recrutement {
   decodeur_id: number | null
   detenteur: string | null
   ecart: string | null
+  sur_stock_depart: boolean
   traite_le: string | null
   traite_par: string | null
   note: string | null
@@ -362,42 +367,13 @@ export function messageErreur(e: unknown): string {
   return e instanceof ApiError ? e.message : 'Une erreur est survenue. Réessayez.'
 }
 
-export interface Campagne {
-  id: number
-  nom: string
-  date_debut: string
-  date_fin: string
-  nom_fichier: string | null
-  importe_par: string | null
-  importe_le: string
-  nb_pdv: number
-  objectif: number
-  realise: number
-  rapports_jusquau: string | null
-}
-
-export interface ObjectifLigne {
-  pdv_id: number
-  numero: string | null
-  nom: string
-  localite: string | null
-  objectif: number
-  realise: number
-}
-
-export interface CampagneDetail extends Campagne {
-  lignes: ObjectifLigne[]
-}
-
-export interface ObjectifsImportBilan {
+export interface StockDepartBilan {
   simulation: boolean
-  campagne_id: number | null
-  remplace: boolean
   colonne: string
+  date_situation: string
   lignes_lues: number
   retenus: number
-  objectif_total: number
+  total: number
   modifies: { numero: string; nom: string; avant: number; apres: number }[]
-  retires: PdvLigne[]
   anomalies: { ligne: number; numero: string | null; nom: string | null; motif: string }[]
 }

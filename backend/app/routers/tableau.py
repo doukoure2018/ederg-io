@@ -18,6 +18,7 @@ from app.models import (
     Recrutement,
 )
 from app.routers.entrepots import compteurs
+from app.stock_pdv import stocks_pdv, ventes_sur_depart
 from app.schemas import (
     ActivitePdv,
     AFaire,
@@ -78,11 +79,13 @@ def tableau_de_bord(db: Db, _: Gestionnaire, jours: Annotated[int, Query(ge=1, l
 
     etats = dict(db.execute(select(Decodeur.etat, func.count()).group_by(Decodeur.etat)).all())
     par_entrepot = compteurs(db)
+    par_pdv = stocks_pdv(db)
     stock = StockGlobal(
         en_entrepot=sum(libres for libres, _ in par_entrepot.values()),
         reserves=etats.get(EtatDecodeur.RESERVE.value, 0),
-        chez_pdv=etats.get(EtatDecodeur.CHEZ_PDV.value, 0),
-        vendus=etats.get(EtatDecodeur.VENDU.value, 0),
+        # Décodeurs numérotés et reste du stock de départ, confondus.
+        chez_pdv=sum(s.stock for s in par_pdv.values()),
+        vendus=sum(s.vendus for s in par_pdv.values()),
     )
 
     commandes = dict(
@@ -102,9 +105,8 @@ def tableau_de_bord(db: Db, _: Gestionnaire, jours: Annotated[int, Query(ge=1, l
     # Le rapport d'une journée arrive le lendemain matin : on attend donc celui d'hier.
     retard = max(0, (aujourd_hui - timedelta(days=1) - dernier).days) if dernier else 0
 
-    # Stock bas : seulement les points de vente déjà servis par l'outil, sinon tous seraient en alerte à zéro.
-    chez_pdv, vendu = EtatDecodeur.CHEZ_PDV.value, EtatDecodeur.VENDU.value
-    en_stock = func.sum(case((Decodeur.etat == chez_pdv, 1), else_=0))
+    # Stock bas : seulement les points de vente qui ont déjà détenu quelque chose (livraison ou stock
+    # de départ), sinon tous ceux qui n'ont jamais rien eu seraient en alerte à zéro.
     ventes = dict(
         db.execute(
             select(Decodeur.pdv_id, func.count())
@@ -114,16 +116,12 @@ def tableau_de_bord(db: Db, _: Gestionnaire, jours: Annotated[int, Query(ge=1, l
             .group_by(Decodeur.pdv_id)
         ).all()
     )
+    for pdv_id, nombre in ventes_sur_depart(db, depuis=debut).items():
+        ventes[pdv_id] = ventes.get(pdv_id, 0) + nombre
     commandes_ouvertes = set(
         db.scalars(select(Commande.pdv_id).where(Commande.statut.in_(("A_PREPARER", "PREPAREE"))))
     )
-    lignes = db.execute(
-        select(PointDeVente, en_stock)
-        .join(Decodeur, Decodeur.pdv_id == PointDeVente.id)
-        .where(PointDeVente.actif, Decodeur.etat.in_((chez_pdv, vendu)))
-        .group_by(PointDeVente.id)
-        .having(en_stock <= seuils.seuil_pdv)
-    ).all()
+    bas = [pdv_id for pdv_id, s in par_pdv.items() if s.stock <= seuils.seuil_pdv]
     pdvs_bas = sorted(
         (
             AlertePdv(
@@ -131,11 +129,11 @@ def tableau_de_bord(db: Db, _: Gestionnaire, jours: Annotated[int, Query(ge=1, l
                 numero=p.numero,
                 nom=p.nom,
                 localite=p.localite,
-                stock=int(s),
+                stock=par_pdv[p.id].stock,
                 ventes_periode=ventes.get(p.id, 0),
                 commande_en_cours=p.id in commandes_ouvertes,
             )
-            for p, s in lignes
+            for p in db.scalars(select(PointDeVente).where(PointDeVente.actif, PointDeVente.id.in_(bas)))
         ),
         key=lambda a: (a.stock, -a.ventes_periode, a.nom),
     )[:100]

@@ -107,7 +107,7 @@ def test_exports(client, logistique, stock):
 
     lignes = feuille(client.get("/api/exports/stock-pdv", headers=logistique))
     assert lignes[0][:2] == ["Numéro", "Point de vente"]
-    assert ["100", "PDV CENT", None, "Oui", 1, 1] in lignes
+    assert ["100", "PDV CENT", None, "Oui", 1, 0, 1, 0, None] in lignes
 
     lignes = feuille(client.get("/api/exports/decodeurs", headers=logistique))
     assert len(lignes) == 5

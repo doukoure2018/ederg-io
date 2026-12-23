@@ -4,6 +4,7 @@ import {
   api,
   formatDate,
   formatNombre,
+  jour,
   messageErreur,
   type Decodeur,
   type PointDeVente as PointDeVenteType,
@@ -64,10 +65,25 @@ export default function PointDeVente() {
               <dd>{formatNombre.format(pdv.stock)}</dd>
             </div>
             <div>
+              <dt>dont suivis par numéro</dt>
+              <dd>{formatNombre.format(pdv.stock - pdv.sans_numero)}</dd>
+            </div>
+            <div>
+              <dt>dont stock de départ</dt>
+              <dd>{formatNombre.format(pdv.sans_numero)}</dd>
+            </div>
+            <div>
               <dt>Vendus</dt>
               <dd>{formatNombre.format(pdv.vendus)}</dd>
             </div>
           </dl>
+          {pdv.stock_depart_le && (
+            <p className="muet petit-texte">
+              Stock de départ : {formatNombre.format(pdv.stock_depart)} décodeurs au {jour(pdv.stock_depart_le)}, sans
+              numéros. Chaque vente du rapport Canal+ dont la carte n’est pas connue du système en retire un. La liste
+              ci-dessous ne montre que les décodeurs suivis par numéro.
+            </p>
+          )}
         </>
       )}
 

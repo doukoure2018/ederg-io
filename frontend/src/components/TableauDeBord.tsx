@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { api, formatNombre, jour, messageErreur, periode, type Campagne, type TableauDeBord as Donnees } from '../api'
+import { api, formatNombre, jour, messageErreur, type TableauDeBord as Donnees } from '../api'
 import { useAuth } from '../auth'
 import BoutonExport from './BoutonExport'
 import { Anneau, BarresJours } from './Graphiques'
@@ -15,16 +15,11 @@ export default function TableauDeBord() {
   const [donnees, setDonnees] = useState<Donnees | null>(null)
   const [erreur, setErreur] = useState('')
   const [reglage, setReglage] = useState(false)
-  const [campagne, setCampagne] = useState<Campagne | null>(null)
 
   const charger = useCallback(async () => {
     try {
       setDonnees(await api<Donnees>(`/api/tableau-de-bord?jours=${jours}`))
       setErreur('')
-      // La campagne d'objectifs la plus récente ; son absence ne doit pas empêcher d'afficher le reste.
-      api<Campagne[]>('/api/objectifs')
-        .then((liste) => setCampagne(liste[0] ?? null))
-        .catch(() => {})
     } catch (e) {
       setErreur(messageErreur(e))
     }
@@ -57,7 +52,6 @@ export default function TableauDeBord() {
 
   const chronologie = [...donnees.activite].reverse()
   const recrutements = donnees.activite.reduce((s, a) => s + a.recrutements, 0)
-  const atteint = campagne && campagne.objectif > 0 ? Math.round((100 * campagne.realise) / campagne.objectif) : 0
   const selecteur = (
     <select aria-label="Période" value={jours} onChange={(e) => setJours(Number(e.target.value))} style={{ width: 'auto' }}>
       {PERIODES.map((p) => (
@@ -80,15 +74,9 @@ export default function TableauDeBord() {
 
       <div className="grille">
         <Tuile icone="entrepots" vers="/entrepots" libelle="Disponibles en entrepôt" valeur={stock.en_entrepot} detail={`${formatNombre.format(stock.reserves)} réservés pour une commande`} />
-        <Tuile icone="pdv" vers="/points-de-vente" libelle="Chez les points de vente" valeur={stock.chez_pdv} detail={`${formatNombre.format(stock.vendus)} vendus (rapprochés)`} />
+        <Tuile icone="pdv" vers="/points-de-vente" libelle="Chez les points de vente" valeur={stock.chez_pdv} detail="stock de départ et livraisons" />
         <Tuile icone="tendance" vers="/rapports" libelle={`Recrutements sur ${jours} j`} valeur={recrutements} detail={`${donnees.activite.length} rapport${donnees.activite.length > 1 ? 's' : ''} importé${donnees.activite.length > 1 ? 's' : ''}`} />
-        <Tuile
-          icone="objectifs"
-          vers="/objectifs"
-          libelle={campagne ? `Objectif ${campagne.nom}` : 'Objectifs'}
-          valeur={campagne ? `${atteint} %` : '—'}
-          detail={campagne ? `${formatNombre.format(campagne.realise)} sur ${formatNombre.format(campagne.objectif)}` : 'Aucune campagne importée'}
-        />
+        <Tuile icone="decodeurs" vers="/decodeurs" libelle="Vendus" valeur={stock.vendus} detail="depuis la mise en service" />
       </div>
 
       <div className="panneaux">
@@ -119,7 +107,7 @@ export default function TableauDeBord() {
         </section>
       </div>
 
-      <div className="panneaux trois">
+      <div className="panneaux deux">
         <section className="carte">
           <div className="carte-titre">
             <h2>À faire</h2>
@@ -150,35 +138,6 @@ export default function TableauDeBord() {
                 </li>
               ))}
             </ol>
-          )}
-        </section>
-        <section className="carte carte-accent">
-          <div className="carte-titre">
-            <h2>{campagne ? `Campagne ${campagne.nom}` : 'Objectifs'}</h2>
-          </div>
-          {campagne ? (
-            <>
-              <p className="muet petit-texte">{periode(campagne)}</p>
-              <p className="progression">
-                <strong>{atteint} %</strong>
-                <span>
-                  {formatNombre.format(campagne.realise)} sur {formatNombre.format(campagne.objectif)} recrutements
-                </span>
-              </p>
-              <div className="jauge" aria-hidden="true">
-                <span style={{ width: `${Math.min(atteint, 100)}%` }} />
-              </div>
-              <Link to={`/objectifs/${campagne.id}`} className="bouton discret petit">
-                Voir par point de vente
-              </Link>
-            </>
-          ) : (
-            <>
-              <p className="muet">Importez le fichier des objectifs pour suivre l’avancement de chaque point de vente.</p>
-              <Link to="/objectifs" className="bouton discret petit">
-                Importer des objectifs
-              </Link>
-            </>
           )}
         </section>
       </div>

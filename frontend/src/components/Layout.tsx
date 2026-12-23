@@ -56,7 +56,6 @@ export default function Layout() {
             { vers: '/commandes', libelle: 'Commandes', icone: 'commandes' },
             { vers: '/rapports', libelle: 'Rapports Canal+', icone: 'rapports' },
             { vers: '/ecarts', libelle: 'Écarts', icone: 'ecarts' },
-            { vers: '/objectifs', libelle: 'Objectifs', icone: 'objectifs' },
           ],
         },
         {
@@ -86,7 +85,7 @@ export default function Layout() {
         { vers: '/', libelle: 'Accueil', icone: 'accueil', fin: true },
         { vers: '/commandes', libelle: 'Commandes', icone: 'commandes' },
         { vers: '/rapports', libelle: 'Rapports', icone: 'rapports' },
-        { vers: '/objectifs', libelle: 'Objectifs', icone: 'objectifs' },
+        { vers: '/points-de-vente', libelle: 'Points de vente', icone: 'pdv' },
       ]
     : [
         { vers: '/', libelle: 'Accueil', icone: 'accueil', fin: true },
