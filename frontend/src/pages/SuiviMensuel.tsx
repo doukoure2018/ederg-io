@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { api, COLONNES_MENSUEL, formatDate, formatNombre, messageErreur, type ChiffresMensuels, type CleMensuel, type SuiviMensuel as Suivi } from '../api'
+import { api, COLONNES_MENSUEL, SANS_OBJECTIF, formatDate, formatNombre, messageErreur, type ChiffresMensuels, type CleMensuel, type SuiviMensuel as Suivi } from '../api'
 import BoutonExport from '../components/BoutonExport'
 import Modale from '../components/Modale'
 
@@ -283,7 +283,9 @@ function FormulaireObjectifs(props: { mois: string; objectifs: ChiffresMensuels;
     e.preventDefault()
     setEnvoi(true)
     setErreur('')
-    const corps = Object.fromEntries(COLONNES_MENSUEL.map((c) => [c.cle, saisie[c.cle].trim() === '' ? null : Number(saisie[c.cle])]))
+    const corps = Object.fromEntries(
+      COLONNES_MENSUEL.map((c) => [c.cle, SANS_OBJECTIF.includes(c.cle) || saisie[c.cle].trim() === '' ? null : Number(saisie[c.cle])]),
+    )
     try {
       props.onEnregistre(await api<Suivi>(`/api/suivi-mensuel/${props.mois}/objectifs`, { method: 'PUT', body: corps }))
     } catch (err) {
@@ -296,10 +298,12 @@ function FormulaireObjectifs(props: { mois: string; objectifs: ChiffresMensuels;
     <Modale titre={`Objectifs de ${nomMois(props.mois)}`} onFermer={() => (envoi ? undefined : props.onFermer())}>
       <form onSubmit={enregistrer}>
         <p className="muet">
-          Saisissez le nombre à atteindre sur le mois entier. Laissez vide une colonne qui n’a pas d’objectif.
+          Saisissez le nombre à atteindre sur le mois entier. Laissez vide une colonne qui n’a pas d’objectif. Les
+          échanges de décodeur et les réabonnements VAD sont seulement affichés dans le tableau : ils n’ont pas
+          d’objectif.
         </p>
         <div className="grille-objectifs">
-          {COLONNES_MENSUEL.map((c, i) => (
+          {COLONNES_MENSUEL.filter((c) => !SANS_OBJECTIF.includes(c.cle)).map((c, i) => (
             <label className="champ" key={c.cle}>
               {c.libelle}
               <input
@@ -309,7 +313,7 @@ function FormulaireObjectifs(props: { mois: string; objectifs: ChiffresMensuels;
                 max={10000000}
                 step={1}
                 value={saisie[c.cle]}
-                autoFocus={i === 1}
+                autoFocus={i === 0}
                 placeholder="pas d’objectif"
                 onChange={(e) => setSaisie({ ...saisie, [c.cle]: e.target.value })}
               />

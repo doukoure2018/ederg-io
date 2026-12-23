@@ -125,6 +125,8 @@ export interface ImportRapport {
   reabonnements: Reabonnements
   /** Toutes les opérations par code mouvement : { MODART: { satellite, tnt }, … } */
   operations: Record<string, { satellite: number; tnt: number }>
+  /** Part des points de vente VAD dans ce rapport. */
+  vad: { recrut_sat?: number; recrut_tnt?: number; reabo?: number }
   nb_recrutements_tnt: number
   nb_ecarts: number
   mouvements: Record<string, number> | null
@@ -148,6 +150,8 @@ export interface ImportBilan {
   reabonnements: Reabonnements
   /** Toutes les opérations par code mouvement : { MODART: { satellite, tnt }, … } */
   operations: Record<string, { satellite: number; tnt: number }>
+  /** Part des points de vente VAD dans ce rapport. */
+  vad: { recrut_sat?: number; recrut_tnt?: number; reabo?: number }
   recrutements_tnt: number
   ecarts: Record<string, number>
   pdvs_inconnus: { numero: string; nom: string | null; lignes: number; recrutements: number }[]
@@ -455,7 +459,11 @@ export const COLONNES_MENSUEL = [
   { cle: 'reabo_tnt', court: 'Réabo. TNT', libelle: 'Réabonnements TNT', aide: 'REAAP + REAAV, tableau TNT' },
   { cle: 'recrut_vad', court: 'Recrut. VAD', libelle: 'Recrutements VAD', aide: 'CREAT satellite des points de vente VAD' },
   { cle: 'recrut_vad_tnt', court: 'Recrut. VAD TNT', libelle: 'Recrutements VAD en TNT', aide: 'CREAT TNT des points de vente VAD' },
+  { cle: 'reabo_vad', court: 'Réabo. VAD', libelle: 'Réabonnements VAD', aide: 'REAAP + REAAV des points de vente VAD' },
 ] as const
+
+/** Colonnes seulement affichées : on ne leur fixe pas d'objectif. */
+export const SANS_OBJECTIF: readonly string[] = ['echanges', 'reabo_vad']
 
 export type CleMensuel = (typeof COLONNES_MENSUEL)[number]['cle']
 export type ChiffresMensuels = Record<CleMensuel, number | null>

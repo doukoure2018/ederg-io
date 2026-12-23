@@ -2201,3 +2201,7 @@ circle.serie-4 { stroke: var(--serie-4); }
     display: none;
   }
 }
+
+.chiffres.part-vad {
+  margin: 0.75rem 0;
+}

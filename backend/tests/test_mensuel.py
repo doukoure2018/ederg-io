@@ -24,21 +24,27 @@ def jeu(client, entetes):
         ligne("100", "PDV CENT", "7001", "REAAP", "EVDD", "EVASION", "24410000009999", jour=JOUR, heure="10:00"),
         ligne("100", "PDV CENT", "7001", "REAAV", "EVDD", "EVASION", "24410000009999", jour=JOUR, heure="10:05"),
         ligne("100", "PDV CENT", "7003", "PAYECH", "SAVDEGZ", "SAV Decodeur", "24410000007777", jour=JOUR),
+        ligne("860", "VAD TEST", "7004", "REAAP", "EVDD", "EVASION", "24410000006666", jour=JOUR, heure="09:00"),
+        ligne("860", "VAD TEST", "7004", "REAAV", "EVDD", "EVASION", "24410000006666", jour=JOUR, heure="09:02"),
     ]
     tnt = [
         ligne("860", "VAD TEST", "8001", "CREAT", "AVTTNTC2", "EASY TERMINAL HD", "61310000000001", jour=JOUR),
         ligne("100", "PDV CENT", "8002", "REAAP", "TNTDD", "EASYTV", "61310000000002", jour=JOUR),
     ]
-    importer(client, entetes, rapport(ku, tnt, jour=JOUR))
+    return importer(client, entetes, rapport(ku, tnt, jour=JOUR))
 
 
 def test_suivi_mensuel_jour_par_jour(client, logistique):
-    jeu(client, logistique)
+    bilan = jeu(client, logistique)
+    # Le rapport journalier donne la part des points de vente VAD, à l'aperçu comme dans le détail.
+    assert bilan["vad"] == {"recrut_sat": 2, "recrut_tnt": 1, "reabo": 2}
+    assert client.get(f"/api/rapports/{bilan['import_id']}", headers=logistique).json()["vad"] == bilan["vad"]
     r = client.get(f"/api/suivi-mensuel/{MOIS}", headers=logistique)
     assert r.status_code == 200, r.text
     suivi = r.json()
     attendu = {
-        "echanges": 1, "recrut_sat": 3, "reabo_sat": 2, "recrut_tnt": 1, "reabo_tnt": 1, "recrut_vad": 2, "recrut_vad_tnt": 1,
+        "echanges": 1, "recrut_sat": 3, "reabo_sat": 4, "recrut_tnt": 1, "reabo_tnt": 1, "recrut_vad": 2, "recrut_vad_tnt": 1,
+        "reabo_vad": 2,
     }
     jours = {j["jour"]: j for j in suivi["jours"]}
     assert jours[HIER.isoformat()]["chiffres"] == attendu
@@ -61,7 +67,9 @@ def test_objectifs_du_mois(client, logistique):
     assert (suivi["reste"]["recrut_sat"], suivi["reste"]["recrut_vad"], suivi["reste"]["reabo_sat"]) == (7, 2, None)
     assert suivi["pourcentage"] == {"recrut_sat": 30, "recrut_vad": 50}
     # Corriger un objectif remplace l'ancien ; un objectif dépassé laisse un reste à zéro.
-    suivi = client.put(url, headers=logistique, json={"recrut_sat": 2}).json()
+    # Les réabonnements VAD sont affichés mais ne portent jamais d'objectif.
+    suivi = client.put(url, headers=logistique, json={"recrut_sat": 2, "reabo_vad": 50}).json()
+    assert suivi["objectifs"]["reabo_vad"] is None and suivi["realise"]["reabo_vad"] == 2
     assert (suivi["reste"]["recrut_sat"], suivi["pourcentage"], suivi["objectifs"]["recrut_vad"]) == (0, {"recrut_sat": 150}, None)
     # Un autre mois n'a pas d'objectif.
     assert client.get("/api/suivi-mensuel/2020-01", headers=logistique).json()["objectifs_definis"] is False
@@ -83,6 +91,6 @@ def test_suivi_mensuel_reserve_et_export(client, logistique):
     assert lignes[0][:3] == ["DÉSIGNATION", "ech dec", "recrut sat"]
     assert lignes[1][:3] == ["OBJECTIF", None, 10]
     hier = next(l for l in lignes if l[0] == f"LE {HIER.strftime('%d %m %Y')}")
-    assert hier[1:] == [1, 3, 2, 1, 1, 2, 1]
+    assert hier[1:] == [1, 3, 4, 1, 1, 2, 1, 2]
     assert lignes[-3][:3] == ["RÉALISÉ", 1, 3] and lignes[-2][:3] == ["RESTE À RÉALISER", None, 7]
     assert lignes[-1][2] == "30 %"

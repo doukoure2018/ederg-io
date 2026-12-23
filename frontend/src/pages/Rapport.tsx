@@ -110,6 +110,7 @@ export default function Rapport() {
             avantStockDepart={rapport.nb_avant_stock_depart}
             reabonnements={rapport.reabonnements}
             operations={rapport.operations}
+            vad={rapport.vad}
             ecarts={rapport.nb_ecarts}
           />
         </>

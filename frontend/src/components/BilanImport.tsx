@@ -10,11 +10,12 @@ interface Props {
   avantStockDepart: number
   reabonnements?: Reabonnements
   operations?: Record<string, { satellite: number; tnt: number }>
+  vad?: { recrut_sat?: number; recrut_tnt?: number; reabo?: number }
   ecarts: number
 }
 
 /** Les chiffres d'un rapport : utilisé pour l'aperçu avant import comme pour le détail après. */
-export default function BilanImport({ lignes, mouvements, recrutements, recrutementsTnt, rapproches, surStockDepart, avantStockDepart, reabonnements, operations, ecarts }: Props) {
+export default function BilanImport({ lignes, mouvements, recrutements, recrutementsTnt, rapproches, surStockDepart, avantStockDepart, reabonnements, operations, vad, ecarts }: Props) {
   return (
     <>
       <dl className="chiffres">
@@ -107,6 +108,25 @@ export default function BilanImport({ lignes, mouvements, recrutements, recrutem
             )}
           </table>
         </div>
+      )}
+      {vad && vad.recrut_sat != null && (
+        <dl className="chiffres part-vad">
+          <div>
+            <dt>Recrutements VAD</dt>
+            <dd>{formatNombre.format(vad.recrut_sat)}</dd>
+            <small className="muet">satellite, points de vente VAD</small>
+          </div>
+          <div>
+            <dt>Recrutements VAD TNT</dt>
+            <dd>{formatNombre.format(vad.recrut_tnt ?? 0)}</dd>
+            <small className="muet">TNT, points de vente VAD</small>
+          </div>
+          <div>
+            <dt>Réabonnements VAD</dt>
+            <dd>{formatNombre.format(vad.reabo ?? 0)}</dd>
+            <small className="muet">REAAP + REAAV, points de vente VAD</small>
+          </div>
+        </dl>
       )}
       {mouvements && (
         <details className="lignes-rapport">

@@ -283,6 +283,7 @@ async def importer(
         avant_stock_depart=sum(1 for r in recrutements if r.avant_stock_depart),
         reabonnements=_reabonnements((l.tnt, l.cmouvmt, (l.numabo, l.date_mouvement)) for l in rapport.lignes),
         operations=_operations((l.tnt, l.cmouvmt, l.numabo, l.date_mouvement) for l in rapport.lignes),
+        vad=_part_vad(db, ((l.tnt, l.cmouvmt, l.numabo, l.date_mouvement, l.numdist) for l in rapport.lignes)),
         ecarts=dict(ecarts),
         pdvs_inconnus=_pdvs_inconnus(db, rapport),
         remplace=remplace,
@@ -333,11 +334,30 @@ def _operations(lignes) -> dict[str, dict[str, int]]:
 
 def _lignes_import(db: Session, import_id: int) -> list[tuple]:
     lignes = db.execute(
-        select(RapportLigne.groupe, RapportLigne.cmouvmt, RapportLigne.numabo, RapportLigne.date_mouvement)
+        select(
+            RapportLigne.groupe, RapportLigne.cmouvmt, RapportLigne.numabo, RapportLigne.date_mouvement, RapportLigne.numdist
+        )
         .where(RapportLigne.import_id == import_id)
         .distinct()
     )
-    return [(est_tnt(groupe), code, numabo, quand) for groupe, code, numabo, quand in lignes]
+    return [(est_tnt(groupe), code, numabo, quand, numdist) for groupe, code, numabo, quand, numdist in lignes]
+
+
+def _part_vad(db: Session, lignes) -> dict[str, int]:
+    """Ce que les points de vente VAD ont fait dans ce rapport : recrutements satellite, TNT, et réabonnements.
+
+    `lignes` : des quintuplets (tnt, code mouvement, abonné, date, numéro du point de vente).
+    """
+    numeros = set(db.scalars(select(PointDeVente.numero).where(PointDeVente.vad, PointDeVente.numero.is_not(None))))
+    sat, tnt_, reabo = set(), set(), set()
+    for tnt, code, numabo, quand, numdist in lignes:
+        if numdist not in numeros:
+            continue
+        if code == "CREAT":
+            (tnt_ if tnt else sat).add(numabo)
+        elif code in ("REAAP", "REAAV"):
+            reabo.add((numabo, quand))
+    return {"recrut_sat": len(sat), "recrut_tnt": len(tnt_), "reabo": len(reabo)}
 
 
 def _sur_depart(db: Session, import_id: int | None = None) -> dict[int, tuple[int, int]]:
@@ -405,8 +425,9 @@ def lire(import_id: int, db: Db, _: Gestionnaire) -> ImportLu:
     auteur = db.scalar(select(Utilisateur.nom).where(Utilisateur.id == import_.importe_par_id))
     lu = _import_lu(import_, auteur, _sur_depart(db, import_.id).get(import_.id, (0, 0)))
     lignes = _lignes_import(db, import_.id)
-    lu.reabonnements = _reabonnements((tnt, code, (numabo, quand)) for tnt, code, numabo, quand in lignes)
-    lu.operations = _operations(lignes)
+    lu.reabonnements = _reabonnements((tnt, code, (numabo, quand)) for tnt, code, numabo, quand, _ in lignes)
+    lu.operations = _operations(ligne[:4] for ligne in lignes)
+    lu.vad = _part_vad(db, lignes)
     return lu
 
 

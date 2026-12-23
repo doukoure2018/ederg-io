@@ -317,6 +317,8 @@ class ImportBilan(BaseModel):
     reabonnements: dict[str, dict[str, int]] = {}
     # Toutes les opérations du rapport : {"MODART": {"satellite": 3, "tnt": 0}, ...}
     operations: dict[str, dict[str, int]] = {}
+    # Part des points de vente VAD : {"recrut_sat", "recrut_tnt", "reabo"}
+    vad: dict[str, int] = {}
     ecarts: dict[str, int]
     pdvs_inconnus: list[PdvInconnu]
     remplace: ImportRemplace | None
@@ -336,6 +338,8 @@ class ImportLu(BaseModel):
     nb_avant_stock_depart: int = 0
     reabonnements: dict[str, dict[str, int]] = {}
     operations: dict[str, dict[str, int]] = {}
+    # Part des points de vente VAD : {"recrut_sat", "recrut_tnt", "reabo"}
+    vad: dict[str, int] = {}
     nb_ecarts: int
     mouvements: dict[str, int] | None
     statut: str
@@ -595,6 +599,7 @@ class ChiffresMensuels(BaseModel):
     reabo_tnt: Objectif = None
     recrut_vad: Objectif = None  # CREAT satellite des points de vente VAD
     recrut_vad_tnt: Objectif = None  # CREAT TNT des points de vente VAD
+    reabo_vad: Objectif = None  # REAAP + REAAV des points de vente VAD ; affiché, jamais d'objectif
 
 
 class JourMensuel(BaseModel):

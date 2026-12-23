@@ -14,7 +14,9 @@ from app.schemas import ChiffresMensuels, JourMensuel, RapportMensuel
 
 router = APIRouter(prefix="/api/suivi-mensuel", tags=["suivi mensuel"])
 
-COLONNES = ("echanges", "recrut_sat", "reabo_sat", "recrut_tnt", "reabo_tnt", "recrut_vad", "recrut_vad_tnt")
+COLONNES = ("echanges", "recrut_sat", "reabo_sat", "recrut_tnt", "reabo_tnt", "recrut_vad", "recrut_vad_tnt", "reabo_vad")
+# Les colonnes qui peuvent porter un objectif. Les réabonnements VAD sont seulement affichés.
+AVEC_OBJECTIF = COLONNES[:-1]
 
 
 def premier_du_mois(mois: str) -> date:
@@ -47,6 +49,7 @@ def chiffres_par_jour(db: Session, debut: date, fin: date) -> dict[date, tuple[i
             _compte(reabo & _TNT, _OPERATION),
             _compte(creat & ~_TNT & vad, RapportLigne.numabo),
             _compte(creat & _TNT & vad, RapportLigne.numabo),
+            _compte(reabo & vad, _OPERATION),
         )
         .join(ImportRapport, ImportRapport.id == RapportLigne.import_id)
         .where(ImportRapport.statut == "ACTIF", ImportRapport.date_debut >= debut, ImportRapport.date_debut <= fin)
@@ -71,7 +74,7 @@ def rapport_mensuel(db: Session, premier: date) -> RapportMensuel:
 
     realise = {c: sum(getattr(ch, c) for _, ch in par_jour.values()) for c in COLONNES}
     ligne = db.scalar(select(ObjectifMensuel).where(ObjectifMensuel.mois == premier))
-    objectifs = {c: getattr(ligne, c) if ligne else None for c in COLONNES}
+    objectifs = {c: getattr(ligne, c) if ligne and c in AVEC_OBJECTIF else None for c in COLONNES}
     auteur = db.get(Utilisateur, ligne.defini_par_id) if ligne and ligne.defini_par_id else None
     return RapportMensuel(
         mois=premier,
@@ -102,7 +105,7 @@ def definir_objectifs(mois: str, donnees: ChiffresMensuels, db: Db, acteur: Gest
         ligne = ObjectifMensuel(mois=premier)
         db.add(ligne)
     valeurs = donnees.model_dump()
-    for colonne in COLONNES:
+    for colonne in AVEC_OBJECTIF:
         setattr(ligne, colonne, valeurs[colonne])
     ligne.defini_par_id = acteur.id
     db.flush()

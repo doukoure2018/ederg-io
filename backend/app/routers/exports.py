@@ -188,7 +188,7 @@ def activite(db: Db, _: Gestionnaire, debut: date | None = None, fin: date | Non
     )
 
 
-ENTETES_MENSUEL = ["ech dec", "recrut sat", "reabo sat", "recrut tnt", "reabo tnt", "recrut vad", "recrut vad tnt"]
+ENTETES_MENSUEL = ["ech dec", "recrut sat", "reabo sat", "recrut tnt", "reabo tnt", "recrut vad", "recrut vad tnt", "reabo vad"]
 
 
 @router.get("/suivi-mensuel")
@@ -224,7 +224,7 @@ def suivi_mensuel(mois: str, db: Db, _: Gestionnaire) -> Response:
                 cellule.fill = PatternFill("solid", fgColor=couleur)
     feuille.freeze_panes = "B3"
     feuille.column_dimensions["A"].width = 22
-    for lettre in "BCDEFGH":
+    for lettre in "BCDEFGHI":
         feuille.column_dimensions[lettre].width = 13
     tampon = io.BytesIO()
     classeur.save(tampon)
