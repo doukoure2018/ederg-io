@@ -9,7 +9,7 @@ import {
   type Commande as CommandeType,
 } from '../api'
 import { useAuth } from '../auth'
-import Camera, { cameraDisponible } from '../components/Camera'
+import Camera, { cameraDisponible, lirePhoto } from '../components/Camera'
 import Modale from '../components/Modale'
 
 export default function Commande() {
@@ -226,6 +226,61 @@ function Preparation(props: {
     [commande.id, onChange],
   )
 
+  // Planche d'étiquettes : une photo, tous les codes-barres lus d'un coup, puis contrôle avant l'ajout.
+  const photo = useRef<HTMLInputElement>(null)
+  const [lecture, setLecture] = useState(false)
+  const [planche, setPlanche] = useState<{ numero: string; coche: boolean }[] | null>(null)
+  const [ajout, setAjout] = useState('')
+
+  async function photographier(fichier: File | undefined) {
+    if (!fichier) return
+    setRetour(null)
+    setLecture(true)
+    setCamera(false)
+    try {
+      const lus = await lirePhoto(fichier)
+      if (lus.length === 0) {
+        setRetour({ ok: false, texte: 'Aucun code-barres lu sur cette photo. Rapprochez-vous, évitez les reflets et reprenez la photo.' })
+      } else {
+        const deja = new Set((commande.decodeurs ?? []).flatMap((d) => [d.numero, d.numero_carte]))
+        setPlanche(lus.map((numero) => ({ numero, coche: !deja.has(numero) })))
+      }
+    } catch {
+      setRetour({ ok: false, texte: 'La photo n’a pas pu être lue. Vérifiez le réseau et réessayez.' })
+    } finally {
+      setLecture(false)
+      if (photo.current) photo.current.value = ''
+    }
+  }
+
+  async function ajouterPlanche() {
+    const choisis = (planche ?? []).filter((l) => l.coche).map((l) => l.numero)
+    // Les refus sont regroupés par motif : vingt fois la même phrase ne se lit pas.
+    const refus = new Map<string, string[]>()
+    let ajoutes = 0
+    for (const [i, numero] of choisis.entries()) {
+      setAjout(`${i + 1} / ${choisis.length}`)
+      try {
+        onChange(await api<CommandeType>(`/api/commandes/${commande.id}/scans`, { method: 'POST', body: { numero } }))
+        ajoutes += 1
+      } catch (e) {
+        const motif = messageErreur(e).replace(numero, 'ce décodeur')
+        refus.set(motif, [...(refus.get(motif) ?? []), numero])
+      }
+    }
+    setAjout('')
+    setPlanche(null)
+    if (refus.size > 0) navigator.vibrate?.([120, 80, 120])
+    setRetour({
+      ok: refus.size === 0,
+      texte:
+        `${ajoutes} décodeur(s) ajouté(s).` +
+        [...refus].map(([motif, numeros]) => ` ${numeros.length} refusé(s) : ${motif} (${numeros.join(', ')})`).join(''),
+    })
+  }
+
+  const coches = (planche ?? []).filter((l) => l.coche).length
+
   const erreurCamera = useCallback((message: string) => {
     setCamera(false)
     setRetour({ ok: false, texte: message })
@@ -280,6 +335,21 @@ function Preparation(props: {
               Ajouter
             </button>
           </form>
+          <input
+            ref={photo}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            onChange={(e) => photographier(e.target.files?.[0])}
+          />
+          <button type="button" className="bouton discret large" disabled={lecture} onClick={() => photo.current?.click()}>
+            {lecture ? 'Lecture de la photo…' : 'Photographier une planche d’étiquettes'}
+          </button>
+          <p className="muet petit-texte">
+            Une seule photo de la feuille de codes-barres : tous les numéros sont lus d’un coup, vous les contrôlez
+            avant de les ajouter.
+          </p>
           {cameraDisponible() ? (
             <button type="button" className="bouton discret large" onClick={() => setCamera(!camera)}>
               {camera ? 'Fermer la caméra' : 'Scanner avec la caméra'}
@@ -291,6 +361,44 @@ function Preparation(props: {
             </p>
           )}
         </>
+      )}
+
+      {planche && (
+        <Modale titre="Codes-barres lus sur la photo" onFermer={() => (ajout ? undefined : setPlanche(null))}>
+          <p>
+            <strong>{planche.length} code(s) lu(s).</strong> Comptez les étiquettes de la feuille : s’il en manque,
+            ajoutez-les ensuite à la main ou reprenez la photo.
+          </p>
+          <ul className="liste-planche">
+            {planche.map((l, i) => (
+              <li key={l.numero}>
+                <label className="case">
+                  <input
+                    type="checkbox"
+                    checked={l.coche}
+                    disabled={!!ajout}
+                    onChange={(e) => setPlanche(planche.map((x, j) => (j === i ? { ...x, coche: e.target.checked } : x)))}
+                  />
+                  <code>{l.numero}</code>
+                </label>
+              </li>
+            ))}
+          </ul>
+          {coches > reste && (
+            <p className="alerte" role="alert">
+              {coches} cochés, mais il ne reste que {reste} décodeur(s) à scanner pour cette commande. Décochez-en{' '}
+              {coches - reste}.
+            </p>
+          )}
+          <div className="modale-actions">
+            <button className="bouton discret" disabled={!!ajout} onClick={() => setPlanche(null)}>
+              Annuler
+            </button>
+            <button className="bouton principal" disabled={!!ajout || coches === 0 || coches > reste} onClick={ajouterPlanche}>
+              {ajout ? `Ajout ${ajout}…` : `Ajouter ${coches} décodeur(s)`}
+            </button>
+          </div>
+        </Modale>
       )}
 
       {retour && (
