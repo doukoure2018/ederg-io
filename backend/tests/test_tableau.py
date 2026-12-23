@@ -8,6 +8,7 @@ from tests.conftest import connecter, creer
 from tests.test_rapports import A, B, C, D, E, importer, ligne, logistique, rapport, recrue, stock  # noqa: F401
 
 HIER = (date.today() - timedelta(days=1)).strftime("%d/%m/%Y")
+HIER_ISO = (date.today() - timedelta(days=1)).isoformat()
 AVANT_HIER = (date.today() - timedelta(days=3)).strftime("%d/%m/%Y")
 
 
@@ -121,7 +122,8 @@ def test_exports(client, logistique, stock):
     assert len(feuille(client.get("/api/exports/ecarts", headers=logistique, params={"traites": True}))) == 1
 
     lignes = feuille(client.get("/api/exports/activite", headers=logistique))
-    assert lignes[1][:4] == ["100", "PDV CENT", 2, 1]
+    assert lignes[0][2:6] == ["Recrutements", "Recrutements TNT", "Réabonnements", "Réabonnements TNT"]
+    assert lignes[1][:6] == ["100", "PDV CENT", 2, 0, 1, 0]
 
 
 def test_acces_reserve(client, logistique):
@@ -131,3 +133,82 @@ def test_acces_reserve(client, logistique):
         assert client.get(chemin, headers=scan).status_code == 403
         assert client.get(chemin).status_code == 401
     assert client.put("/api/parametres/seuils", headers=scan, json={"seuil_pdv": 1, "seuil_entrepot": 1}).status_code == 403
+
+
+def test_performances_par_point_de_vente(client, logistique):
+    client.post("/api/points-de-vente", headers=logistique, json={"numero": "100", "nom": "PDV CENT"})
+    client.post("/api/points-de-vente", headers=logistique, json={"numero": "200", "nom": "PDV DEUX CENTS"})
+    client.post("/api/points-de-vente", headers=logistique, json={"numero": "300", "nom": "PDV SANS ACTIVITE"})
+    r = client.post(
+        "/api/rapports/import",
+        headers=logistique,
+        files={"fichier": ("rapport.csv", rapport_d_hier(), "text/csv")},
+        data={"simulation": "false"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["sur_stock_depart"] == 0
+
+    p = client.get("/api/performances", headers=logistique).json()
+    assert p["jours_couverts"] == [HIER_ISO] and (p["recrutements"], p["reabonnements"]) == (2, 3)
+    assert [(l["nom"], l["recrutements"], l["reabonnements"]) for l in p["points_de_vente"]] == [
+        ("PDV CENT", 2, 1),
+        ("PDV DEUX CENTS", 0, 1),
+        ("PDV FANTOME", 0, 1),
+        ("PDV SANS ACTIVITE", 0, 0),
+    ]
+    fantome = p["points_de_vente"][2]
+    assert fantome["pdv_id"] is None and fantome["stock"] is None
+    # Hors période : tout le monde à zéro, aucun jour couvert.
+    vide = client.get("/api/performances", headers=logistique, params={"du": "2020-01-01", "au": "2020-01-31"}).json()
+    assert vide["jours_couverts"] == [] and vide["recrutements"] == 0 and len(vide["points_de_vente"]) == 3
+    assert client.get("/api/performances", headers=logistique, params={"du": "2026-02-01", "au": "2026-01-01"}).status_code == 422
+
+
+def test_recrutements_tnt_comptes_a_part(client, logistique):
+    """CREAT du groupe KU = recrutement ; CREAT du tableau TNT = recrutement TNT, sans effet sur le stock."""
+    from app.database import SessionLocal
+    from app.models import PointDeVente
+
+    with SessionLocal() as db:
+        db.add(PointDeVente(numero="100", nom="PDV CENT", stock_depart=2, stock_depart_le=date.today() - timedelta(days=5)))
+        db.add(PointDeVente(numero="200", nom="PDV DEUX CENTS"))
+        db.commit()
+    tnt = [
+        ligne("100", "PDV CENT", "8001", "CREAT", "AVTTNTC2", "EASY TERMINAL HD", "61310000000001", jour=HIER),
+        ligne("100", "PDV CENT", "8002", "REAAP", "TNTDD", "EASYTV", "61310000000002", jour=HIER),
+        ligne("100", "PDV CENT", "8002", "REAAP", "TNTDD", "Redevance audiovisuelle OGP", "61310000000002", "3540", jour=HIER),
+        ligne("200", "PDV DEUX CENTS", "8003", "CREAT", "AVTTNTC2", "EASY TERMINAL HD", "61310000000003", jour=HIER),
+    ]
+    ku = [
+        *recrue("100", "PDV CENT", "9001", E, jour=HIER),
+        ligne("100", "PDV CENT", "7001", "REAAV", "ACDD", "ACCESS", "24410000009999", jour=HIER),
+    ]
+    bilan = importer(client, logistique, rapport(ku, tnt, jour=HIER))
+    # Un seul recrutement satellite, imputé au stock de départ ; les deux TNT ne sont ni des ventes de
+    # ce stock ni des écarts, même chez le point de vente qui n'a aucun stock.
+    assert (bilan["recrutements"], bilan["recrutements_tnt"], bilan["rapproches"], bilan["sur_stock_depart"]) == (1, 2, 1, 1)
+    assert bilan["ecarts"] == {}
+    pdv = {p["numero"]: p for p in client.get("/api/points-de-vente", headers=logistique).json()}
+    assert (pdv["100"]["stock"], pdv["100"]["vendus"]) == (1, 1)
+
+    lu = client.get(f"/api/rapports/{bilan['import_id']}", headers=logistique).json()
+    assert (lu["nb_recrutements"], lu["nb_recrutements_tnt"], lu["nb_ecarts"]) == (1, 2, 0)
+    recrutements = client.get(f"/api/rapports/{bilan['import_id']}/recrutements", headers=logistique).json()
+    assert sorted((r["numabo"], r["tnt"], r["sur_stock_depart"], r["ecart"]) for r in recrutements) == [
+        ("8001", True, False, None),
+        ("8003", True, False, None),
+        ("9001", False, True, None),
+    ]
+
+    p = client.get("/api/performances", headers=logistique).json()
+    assert (p["recrutements"], p["recrutements_tnt"], p["reabonnements"], p["reabonnements_tnt"]) == (1, 2, 1, 1)
+    assert [(l["nom"], l["recrutements"], l["recrutements_tnt"], l["reabonnements"], l["reabonnements_tnt"]) for l in p["points_de_vente"]] == [
+        ("PDV CENT", 1, 1, 1, 1),
+        ("PDV DEUX CENTS", 0, 1, 0, 0),
+    ]
+    assert [(j["jour"], j["nom"], j["recrutements"], j["recrutements_tnt"]) for j in p["par_jour"]] == [
+        (HIER_ISO, "PDV CENT", 1, 1),
+        (HIER_ISO, "PDV DEUX CENTS", 0, 1),
+    ]
+    t = tableau(client, logistique)
+    assert (t["activite"][0]["recrutements"], t["activite"][0]["recrutements_tnt"]) == (1, 2)

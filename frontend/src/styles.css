@@ -1850,3 +1850,52 @@ circle.serie-4 { stroke: var(--serie-4); }
 .section-titre h3 {
   margin: 0;
 }
+
+.chiffres small {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 400;
+  margin-top: 0.2rem;
+}
+
+.chiffres dd small {
+  display: inline;
+  font-size: 0.9rem;
+}
+
+.barre-perf {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 11rem;
+}
+
+.barre-perf strong {
+  min-width: 2rem;
+  text-align: right;
+}
+
+.barre-perf span {
+  flex: 1;
+  height: 0.5rem;
+  background: var(--gris-fond);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.barre-perf i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 4px;
+}
+
+.tableau .nombre {
+  text-align: right;
+}
+
+.tableau tfoot td {
+  border-top: 2px solid var(--trait);
+  border-bottom: none;
+  background: var(--gris-fond);
+}

@@ -118,6 +118,8 @@ export interface ImportRapport {
   nb_lignes: number
   nb_recrutements: number
   nb_rapproches: number
+  nb_sur_stock_depart: number
+  nb_recrutements_tnt: number
   nb_ecarts: number
   mouvements: Record<string, number> | null
   statut: 'ACTIF' | 'REMPLACE' | 'ANNULE'
@@ -135,6 +137,8 @@ export interface ImportBilan {
   mouvements: Record<string, number>
   recrutements: number
   rapproches: number
+  sur_stock_depart: number
+  recrutements_tnt: number
   ecarts: Record<string, number>
   pdvs_inconnus: { numero: string; nom: string | null; lignes: number; recrutements: number }[]
   remplace: { id: number; nom_fichier: string | null; importe_le: string; identique: boolean } | null
@@ -155,6 +159,7 @@ export interface Recrutement {
   detenteur: string | null
   ecart: string | null
   sur_stock_depart: boolean
+  tnt: boolean
   traite_le: string | null
   traite_par: string | null
   note: string | null
@@ -184,7 +189,7 @@ export const EXPLICATION_ECART: Record<string, string> = {
 }
 
 export const LIBELLE_MOUVEMENT_CANAL: Record<string, string> = {
-  CREAT: 'Recrutements',
+  CREAT: 'Recrutements (lignes)',
   REAAP: 'Réabonnements à échéance',
   REAAV: 'Réabonnements d’avance',
   MODART: 'Changements d’offre',
@@ -391,4 +396,27 @@ export interface StockDepartBilan {
   total: number
   modifies: { numero: string; nom: string; avant: number; apres: number }[]
   anomalies: { ligne: number; numero: string | null; nom: string | null; motif: string }[]
+}
+
+export interface ActivitePdv {
+  numdist: string
+  nom: string | null
+  pdv_id: number | null
+  /** Satellite (groupe KU) et TNT sont comptés séparément, en abonnés. */
+  recrutements: number
+  recrutements_tnt: number
+  reabonnements: number
+  reabonnements_tnt: number
+}
+
+export interface Performances {
+  du: string
+  au: string
+  jours_couverts: string[]
+  recrutements: number
+  recrutements_tnt: number
+  reabonnements: number
+  reabonnements_tnt: number
+  points_de_vente: (ActivitePdv & { localite: string | null; stock: number | null })[]
+  par_jour: (ActivitePdv & { jour: string })[]
 }

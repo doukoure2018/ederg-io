@@ -217,7 +217,9 @@ class ImportRapport(Base):
     nom_fichier: Mapped[str | None] = mapped_column(String(255))
     empreinte: Mapped[str] = mapped_column(String(64))
     nb_lignes: Mapped[int] = mapped_column(Integer, default=0)
+    # Recrutements satellite (groupe KU) : ce sont eux qui sortent un décodeur du stock.
     nb_recrutements: Mapped[int] = mapped_column(Integer, default=0)
+    nb_recrutements_tnt: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     nb_rapproches: Mapped[int] = mapped_column(Integer, default=0)
     nb_ecarts: Mapped[int] = mapped_column(Integer, default=0)
     mouvements: Mapped[dict | None] = mapped_column(JSON)  # nombre de lignes par code mouvement
@@ -268,6 +270,8 @@ class Recrutement(Base):
     # Vrai si la carte est inconnue du système mais que le point de vente avait encore du stock de départ :
     # la vente est imputée à ce stock, ce n'est pas un écart.
     sur_stock_depart: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Recrutement du tableau TNT : compté à part, sans effet sur le stock de départ et sans écart.
+    tnt: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     ecart: Mapped[str | None] = mapped_column(String(30), index=True)
     traite_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     traite_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))

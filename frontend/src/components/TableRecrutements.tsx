@@ -51,7 +51,13 @@ export default function TableRecrutements({ recrutements, avecRapport = false, o
                 {r.date_vente && <div className="muet petit-texte">{formatDate.format(new Date(r.date_vente))}</div>}
               </td>
               <td data-libelle="Résultat">
-                {r.sur_stock_depart ? <span className="pastille gris">Vendu sur le stock de départ</span> : <PastilleEcart code={r.ecart} />}
+                {r.sur_stock_depart ? (
+                  <span className="pastille gris">Vendu sur le stock de départ</span>
+                ) : r.tnt && !r.ecart ? (
+                  <span className="pastille gris">Recrutement TNT</span>
+                ) : (
+                  <PastilleEcart code={r.ecart} />
+                )}
                 {r.ecart === 'PDV_DIFFERENT' && r.detenteur && (
                   <div className="muet petit-texte">Détenu par {r.detenteur}</div>
                 )}

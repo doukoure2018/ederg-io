@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, formatDate, messageErreur, periode, type ImportRapport, type Recrutement } from '../api'
+import { api, formatDate, jour, messageErreur, periode, type ActivitePdv, type ImportRapport, type Performances, type Recrutement } from '../api'
+import ActiviteParPdv from '../components/ActiviteParPdv'
 import BilanImport from '../components/BilanImport'
 import Modale from '../components/Modale'
 import TableRecrutements from '../components/TableRecrutements'
@@ -11,6 +12,7 @@ export default function Rapport() {
   const navigate = useNavigate()
   const [rapport, setRapport] = useState<ImportRapport | null>(null)
   const [recrutements, setRecrutements] = useState<Recrutement[] | null>(null)
+  const [activite, setActivite] = useState<ActivitePdv[] | null>(null)
   const [ecartsSeuls, setEcartsSeuls] = useState(false)
   const [erreur, setErreur] = useState('')
   const [aTraiter, setATraiter] = useState<Recrutement | null>(null)
@@ -25,6 +27,15 @@ export default function Rapport() {
       ])
       setRapport(r)
       setRecrutements(liste)
+      // Activité par point de vente : seulement pour l'import en vigueur, sur ses propres dates.
+      if (r.statut === 'ACTIF') {
+        const p = await api<Performances>(`/api/performances?du=${r.date_debut}&au=${r.date_fin}`)
+        setActivite(
+          p.points_de_vente.filter((l) => l.recrutements + l.recrutements_tnt + l.reabonnements + l.reabonnements_tnt > 0),
+        )
+      } else {
+        setActivite(null)
+      }
       setErreur('')
     } catch (e) {
       setErreur(messageErreur(e))
@@ -93,16 +104,32 @@ export default function Rapport() {
             lignes={rapport.nb_lignes}
             mouvements={rapport.mouvements}
             recrutements={rapport.nb_recrutements}
+            recrutementsTnt={rapport.nb_recrutements_tnt}
             rapproches={rapport.nb_rapproches}
+            surStockDepart={rapport.nb_sur_stock_depart}
             ecarts={rapport.nb_ecarts}
           />
+        </>
+      )}
+
+      {activite !== null && activite.length > 0 && (
+        <>
+          <div className="titre-page">
+            <h2>Activité par point de vente</h2>
+            <span className="muet">{rapport ? `le ${jour(rapport.date_debut)}` : ''}</span>
+          </div>
+          <p className="muet petit-texte">
+            Nombre d’abonnés par point de vente ce jour-là. Recrutement : mouvement CREAT du groupe KU (satellite).
+            Recrutement TNT : mouvement CREAT du tableau TNT, en bas du rapport.
+          </p>
+          <ActiviteParPdv lignes={activite} />
         </>
       )}
 
       {recrutements !== null && recrutements.length > 0 && (
         <>
           <div className="titre-page">
-            <h2>Recrutements</h2>
+            <h2>Détail des recrutements</h2>
             <label className="case">
               <input type="checkbox" checked={ecartsSeuls} onChange={(e) => setEcartsSeuls(e.target.checked)} />
               Écarts seulement

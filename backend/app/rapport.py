@@ -17,6 +17,11 @@ from app.fichiers import cle_entete
 COLONNES_REQUISES = ("NUMDIST", "NOMDIST", "NUMABO", "DATE", "CMOUVMT", "CARTICLE", "LARTICLE", "NUMCARTE")
 CODE_RECRUTEMENT = "CREAT"
 
+
+def est_tnt(groupe: str | None) -> bool:
+    """Le titre du tableau dans le rapport : « Groupe 7 - RECEPTION PAR TNT »."""
+    return "TNT" in (groupe or "").upper()
+
 _PERIODE = re.compile(r"du\s+(\d{2}/\d{2}/\d{4})\s+au\s+(\d{2}/\d{2}/\d{4})", re.IGNORECASE)
 _SCIENTIFIQUE = re.compile(r"^\d+([.,]\d+)?E\+?\d+$", re.IGNORECASE)
 _FORMATS_DATE = ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d")
@@ -37,6 +42,11 @@ class LigneRapport:
     numcarte: str
     donnees: dict[str, str]
 
+    @property
+    def tnt(self) -> bool:
+        """Vrai pour une ligne du tableau « réception par TNT » (le second tableau du rapport)."""
+        return est_tnt(self.groupe) or self.donnees.get("GROUPE", "").upper() == "TNT"
+
 
 @dataclass
 class Recrue:
@@ -46,6 +56,8 @@ class Recrue:
     numcarte: str
     article: str | None = None
     date_vente: datetime | None = None
+    # Recrutement TNT : compté à part, il ne touche pas au stock des décodeurs satellite.
+    tnt: bool = False
 
 
 @dataclass
@@ -175,11 +187,13 @@ def _recrues(lignes: list[LigneRapport]) -> list[Recrue]:
             continue
         recrue = recrues.setdefault(
             (ligne.numabo, ligne.numcarte),
-            Recrue(numdist=ligne.numdist, nomdist=ligne.nomdist, numabo=ligne.numabo, numcarte=ligne.numcarte),
+            Recrue(
+                numdist=ligne.numdist, nomdist=ligne.nomdist, numabo=ligne.numabo, numcarte=ligne.numcarte, tnt=ligne.tnt
+            ),
         )
         if ligne.date_mouvement and (recrue.date_vente is None or ligne.date_mouvement < recrue.date_vente):
             recrue.date_vente = ligne.date_mouvement
         # La ligne du terminal donne le modèle du décodeur ; elle ne sert qu'à l'affichage.
-        if "TERMINAL" in ligne.larticle.upper():
+        if "TERMINAL" in ligne.larticle.upper() or (recrue.tnt and recrue.article is None and ligne.larticle):
             recrue.article = ligne.larticle
     return list(recrues.values())

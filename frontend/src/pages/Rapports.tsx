@@ -240,7 +240,9 @@ function ImportRapportModale(props: { onFermer: () => void; onImporte: (id: numb
             lignes={apercu.lignes}
             mouvements={apercu.mouvements}
             recrutements={apercu.recrutements}
+            recrutementsTnt={apercu.recrutements_tnt}
             rapproches={apercu.rapproches}
+            surStockDepart={apercu.sur_stock_depart}
             ecarts={nbEcarts}
           />
 

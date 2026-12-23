@@ -56,6 +56,7 @@ export default function Layout() {
             { vers: '/commandes', libelle: 'Commandes', icone: 'commandes' },
             { vers: '/rapports', libelle: 'Rapports Canal+', icone: 'rapports' },
             { vers: '/ecarts', libelle: 'Écarts', icone: 'ecarts' },
+            { vers: '/performances', libelle: 'Performances', icone: 'tendance' },
           ],
         },
         {

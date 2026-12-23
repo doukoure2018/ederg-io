@@ -305,7 +305,11 @@ class ImportBilan(BaseModel):
     lignes: int
     mouvements: dict[str, int]
     recrutements: int
+    # Recrutements du tableau TNT, comptés à part : ils ne touchent pas au stock satellite.
+    recrutements_tnt: int = 0
     rapproches: int
+    # Parmi les ventes expliquées, celles imputées au stock de départ (les autres le sont par numéro).
+    sur_stock_depart: int = 0
     ecarts: dict[str, int]
     pdvs_inconnus: list[PdvInconnu]
     remplace: ImportRemplace | None
@@ -319,7 +323,9 @@ class ImportLu(BaseModel):
     nom_fichier: str | None
     nb_lignes: int
     nb_recrutements: int
+    nb_recrutements_tnt: int = 0
     nb_rapproches: int
+    nb_sur_stock_depart: int = 0
     nb_ecarts: int
     mouvements: dict[str, int] | None
     statut: str
@@ -342,6 +348,7 @@ class RecrutementLu(BaseModel):
     detenteur: str | None
     ecart: str | None
     sur_stock_depart: bool = False
+    tnt: bool = False
     traite_le: datetime | None
     traite_par: str | None
     note: str | None
@@ -447,6 +454,7 @@ class JourActivite(BaseModel):
     import_id: int
     jour: date
     recrutements: int
+    recrutements_tnt: int = 0
     reabonnements: int
     ecarts: int
 
@@ -456,7 +464,9 @@ class ActivitePdv(BaseModel):
     nom: str | None
     pdv_id: int | None
     recrutements: int
+    recrutements_tnt: int = 0
     reabonnements: int
+    reabonnements_tnt: int = 0
     montant_ttc: float
 
 
@@ -497,3 +507,43 @@ class NumeroPhoto(BaseModel):
     numero: str
     # Vrai si les lectures successives de la photo ne s'accordent pas sur ce numéro.
     a_verifier: bool
+
+
+class PerformancePdv(BaseModel):
+    numdist: str
+    nom: str | None
+    pdv_id: int | None
+    localite: str | None
+    # Satellite (groupe KU) et TNT sont comptés séparément, en abonnés.
+    recrutements: int
+    recrutements_tnt: int
+    reabonnements: int
+    reabonnements_tnt: int
+    # Ce que le point de vente détient aujourd'hui ; None s'il n'est pas dans la liste.
+    stock: int | None
+
+
+class PerformanceJour(BaseModel):
+    """L'activité d'un point de vente un jour donné (la date est celle du rapport)."""
+
+    jour: date
+    numdist: str
+    nom: str | None
+    pdv_id: int | None
+    recrutements: int
+    recrutements_tnt: int
+    reabonnements: int
+    reabonnements_tnt: int
+
+
+class Performances(BaseModel):
+    du: date
+    au: date
+    # Jours pour lesquels un rapport est importé sur la période : sans rapport, pas de chiffres.
+    jours_couverts: list[date]
+    recrutements: int
+    recrutements_tnt: int
+    reabonnements: int
+    reabonnements_tnt: int
+    points_de_vente: list[PerformancePdv]
+    par_jour: list[PerformanceJour]
