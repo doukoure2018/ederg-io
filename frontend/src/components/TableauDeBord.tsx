@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { api, formatNombre, jour, messageErreur, type TableauDeBord as Donnees } from '../api'
+import { api, formatNombre, jour, messageErreur, periode, type Campagne, type TableauDeBord as Donnees } from '../api'
 import { useAuth } from '../auth'
 import BoutonExport from './BoutonExport'
+import { Anneau, BarresJours } from './Graphiques'
+import Icone, { type NomIcone } from './Icone'
 import Modale from './Modale'
 
 const PERIODES = [7, 30, 90]
@@ -13,11 +15,16 @@ export default function TableauDeBord() {
   const [donnees, setDonnees] = useState<Donnees | null>(null)
   const [erreur, setErreur] = useState('')
   const [reglage, setReglage] = useState(false)
+  const [campagne, setCampagne] = useState<Campagne | null>(null)
 
   const charger = useCallback(async () => {
     try {
       setDonnees(await api<Donnees>(`/api/tableau-de-bord?jours=${jours}`))
       setErreur('')
+      // La campagne d'objectifs la plus récente ; son absence ne doit pas empêcher d'afficher le reste.
+      api<Campagne[]>('/api/objectifs')
+        .then((liste) => setCampagne(liste[0] ?? null))
+        .catch(() => {})
     } catch (e) {
       setErreur(messageErreur(e))
     }
@@ -48,38 +55,132 @@ export default function TableauDeBord() {
   const { stock, a_faire: aFaire, seuils } = donnees
   const debut = new Date(Date.now() - jours * 86400000).toISOString().slice(0, 10)
 
+  const chronologie = [...donnees.activite].reverse()
+  const recrutements = donnees.activite.reduce((s, a) => s + a.recrutements, 0)
+  const atteint = campagne && campagne.objectif > 0 ? Math.round((100 * campagne.realise) / campagne.objectif) : 0
+  const selecteur = (
+    <select aria-label="Période" value={jours} onChange={(e) => setJours(Number(e.target.value))} style={{ width: 'auto' }}>
+      {PERIODES.map((p) => (
+        <option key={p} value={p}>
+          {p} derniers jours
+        </option>
+      ))}
+    </select>
+  )
+
   return (
     <>
-      <h1>Bonjour, {utilisateur?.nom}</h1>
-
-      <div className="section-titre">
-        <h2>À faire</h2>
+      <div className="titre-page">
+        <div>
+          <h1>Tableau de bord</h1>
+          <p className="muet sous-titre">Bonjour, {utilisateur?.nom}</p>
+        </div>
+        {selecteur}
       </div>
+
       <div className="grille">
+        <Tuile icone="entrepots" vers="/entrepots" libelle="Disponibles en entrepôt" valeur={stock.en_entrepot} detail={`${formatNombre.format(stock.reserves)} réservés pour une commande`} />
+        <Tuile icone="pdv" vers="/points-de-vente" libelle="Chez les points de vente" valeur={stock.chez_pdv} detail={`${formatNombre.format(stock.vendus)} vendus (rapprochés)`} />
+        <Tuile icone="tendance" vers="/rapports" libelle={`Recrutements sur ${jours} j`} valeur={recrutements} detail={`${donnees.activite.length} rapport${donnees.activite.length > 1 ? 's' : ''} importé${donnees.activite.length > 1 ? 's' : ''}`} />
         <Tuile
-          vers="/rapports"
-          libelle="Dernier rapport importé"
-          valeur={aFaire.dernier_rapport ? jour(aFaire.dernier_rapport) : 'Aucun'}
-          attention={aFaire.jours_sans_rapport > 0}
-          detail={
-            aFaire.jours_sans_rapport > 0
-              ? `${aFaire.jours_sans_rapport} jour${aFaire.jours_sans_rapport > 1 ? 's' : ''} de retard`
-              : undefined
-          }
+          icone="objectifs"
+          vers="/objectifs"
+          libelle={campagne ? `Objectif ${campagne.nom}` : 'Objectifs'}
+          valeur={campagne ? `${atteint} %` : '—'}
+          detail={campagne ? `${formatNombre.format(campagne.realise)} sur ${formatNombre.format(campagne.objectif)}` : 'Aucune campagne importée'}
         />
-        <Tuile vers="/commandes" libelle="Commandes à valider" valeur={aFaire.commandes_a_valider} attention={aFaire.commandes_a_valider > 0} />
-        <Tuile vers="/commandes" libelle="Commandes en préparation" valeur={aFaire.commandes_a_preparer} />
-        <Tuile vers="/ecarts" libelle="Écarts à traiter" valeur={aFaire.ecarts_a_traiter} attention={aFaire.ecarts_a_traiter > 0} />
       </div>
 
-      <div className="section-titre">
-        <h2>Stock de décodeurs</h2>
+      <div className="panneaux">
+        <section className="carte panneau-large">
+          <div className="carte-titre">
+            <h2>Recrutements par jour</h2>
+            <span className="muet petit-texte">{jours} derniers jours</span>
+          </div>
+          {chronologie.length === 0 ? (
+            <p className="vide">Aucun rapport importé sur cette période.</p>
+          ) : (
+            <BarresJours jours={chronologie} />
+          )}
+        </section>
+        <section className="carte">
+          <div className="carte-titre">
+            <h2>Où sont les décodeurs</h2>
+          </div>
+          <Anneau
+            titreCentre="décodeurs"
+            parts={[
+              { libelle: 'Disponibles en entrepôt', valeur: stock.en_entrepot },
+              { libelle: 'Réservés', valeur: stock.reserves },
+              { libelle: 'Chez les points de vente', valeur: stock.chez_pdv },
+              { libelle: 'Vendus', valeur: stock.vendus },
+            ]}
+          />
+        </section>
       </div>
-      <div className="grille">
-        <Tuile vers="/entrepots" libelle="Disponibles en entrepôt" valeur={stock.en_entrepot} />
-        <Tuile vers="/commandes" libelle="Réservés pour une commande" valeur={stock.reserves} />
-        <Tuile vers="/points-de-vente" libelle="Chez les points de vente" valeur={stock.chez_pdv} />
-        <Tuile libelle="Vendus (rapprochés)" valeur={stock.vendus} />
+
+      <div className="panneaux trois">
+        <section className="carte">
+          <div className="carte-titre">
+            <h2>À faire</h2>
+          </div>
+          <ul className="a-faire">
+            <AFaire vers="/rapports" libelle="Dernier rapport importé" valeur={aFaire.dernier_rapport ? jour(aFaire.dernier_rapport) : 'Aucun'} attention={aFaire.jours_sans_rapport > 0} detail={aFaire.jours_sans_rapport > 0 ? `${aFaire.jours_sans_rapport} jour${aFaire.jours_sans_rapport > 1 ? 's' : ''} de retard` : undefined} />
+            <AFaire vers="/commandes" libelle="Commandes à valider" valeur={aFaire.commandes_a_valider} attention={aFaire.commandes_a_valider > 0} />
+            <AFaire vers="/commandes" libelle="Commandes en préparation" valeur={aFaire.commandes_a_preparer} />
+            <AFaire vers="/ecarts" libelle="Écarts à traiter" valeur={aFaire.ecarts_a_traiter} attention={aFaire.ecarts_a_traiter > 0} />
+          </ul>
+        </section>
+        <section className="carte">
+          <div className="carte-titre">
+            <h2>Points de vente les plus actifs</h2>
+          </div>
+          {donnees.meilleurs_pdvs.length === 0 ? (
+            <p className="vide">Aucune activité sur cette période.</p>
+          ) : (
+            <ol className="classement">
+              {donnees.meilleurs_pdvs.slice(0, 5).map((p, i) => (
+                <li key={p.numdist}>
+                  <span className="rang">{i + 1}</span>
+                  <span className="classement-nom">
+                    {p.pdv_id ? <Link to={`/points-de-vente/${p.pdv_id}`}>{p.nom}</Link> : <strong>{p.nom}</strong>}
+                    <span className="muet petit-texte">{formatNombre.format(p.reabonnements)} réabonnements</span>
+                  </span>
+                  <strong>{formatNombre.format(p.recrutements)}</strong>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+        <section className="carte carte-accent">
+          <div className="carte-titre">
+            <h2>{campagne ? `Campagne ${campagne.nom}` : 'Objectifs'}</h2>
+          </div>
+          {campagne ? (
+            <>
+              <p className="muet petit-texte">{periode(campagne)}</p>
+              <p className="progression">
+                <strong>{atteint} %</strong>
+                <span>
+                  {formatNombre.format(campagne.realise)} sur {formatNombre.format(campagne.objectif)} recrutements
+                </span>
+              </p>
+              <div className="jauge" aria-hidden="true">
+                <span style={{ width: `${Math.min(atteint, 100)}%` }} />
+              </div>
+              <Link to={`/objectifs/${campagne.id}`} className="bouton discret petit">
+                Voir par point de vente
+              </Link>
+            </>
+          ) : (
+            <>
+              <p className="muet">Importez le fichier des objectifs pour suivre l’avancement de chaque point de vente.</p>
+              <Link to="/objectifs" className="bouton discret petit">
+                Importer des objectifs
+              </Link>
+            </>
+          )}
+        </section>
       </div>
 
       <div className="section-titre">
@@ -139,13 +240,6 @@ export default function TableauDeBord() {
       <div className="section-titre">
         <h2>Activité du réseau</h2>
         <div className="rangee">
-          <select aria-label="Période" value={jours} onChange={(e) => setJours(Number(e.target.value))} style={{ width: 'auto' }}>
-            {PERIODES.map((p) => (
-              <option key={p} value={p}>
-                {p} derniers jours
-              </option>
-            ))}
-          </select>
           <BoutonExport chemin={`/api/exports/activite?debut=${debut}`} />
         </div>
       </div>
@@ -239,21 +333,32 @@ export default function TableauDeBord() {
   )
 }
 
-function Tuile(props: { libelle: string; valeur: number | string; vers?: string; attention?: boolean; detail?: string }) {
-  const contenu = (
-    <>
+function Tuile(props: { libelle: string; valeur: number | string; icone: NomIcone; vers: string; detail?: string }) {
+  return (
+    <Link to={props.vers} className="tuile">
+      <span className="tuile-icone">
+        <Icone nom={props.icone} taille={22} />
+      </span>
       <span>{props.libelle}</span>
       <strong>{typeof props.valeur === 'number' ? formatNombre.format(props.valeur) : props.valeur}</strong>
-      {props.detail && <span>{props.detail}</span>}
-    </>
-  )
-  const classe = props.attention ? 'tuile attention' : 'tuile'
-  return props.vers ? (
-    <Link to={props.vers} className={classe}>
-      {contenu}
+      {props.detail && <span className="tuile-detail">{props.detail}</span>}
     </Link>
-  ) : (
-    <div className={classe}>{contenu}</div>
+  )
+}
+
+function AFaire(props: { vers: string; libelle: string; valeur: number | string; attention?: boolean; detail?: string }) {
+  return (
+    <li>
+      <Link to={props.vers}>
+        <span>
+          {props.libelle}
+          {props.detail && <span className="muet petit-texte a-faire-detail">{props.detail}</span>}
+        </span>
+        <span className={props.attention ? 'pastille ambre' : 'pastille gris'}>
+          {typeof props.valeur === 'number' ? formatNombre.format(props.valeur) : props.valeur}
+        </span>
+      </Link>
+    </li>
   )
 }
 

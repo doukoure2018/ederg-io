@@ -281,7 +281,7 @@ export async function api<T>(chemin: string, options: { method?: string; body?: 
   let reponse: Response
   try {
     reponse = await envoyer()
-    if (reponse.status === 401 && chemin !== '/api/auth/connexion') {
+    if (reponse.status === 401 && !chemin.startsWith('/api/auth/connexion')) {
       // Jeton d'accès expiré : on le renouvelle une fois, sans déranger l'utilisateur.
       if (await rafraichir()) reponse = await envoyer()
       else surSessionPerdue()
@@ -360,4 +360,44 @@ export interface TableauDeBord {
 
 export function messageErreur(e: unknown): string {
   return e instanceof ApiError ? e.message : 'Une erreur est survenue. Réessayez.'
+}
+
+export interface Campagne {
+  id: number
+  nom: string
+  date_debut: string
+  date_fin: string
+  nom_fichier: string | null
+  importe_par: string | null
+  importe_le: string
+  nb_pdv: number
+  objectif: number
+  realise: number
+  rapports_jusquau: string | null
+}
+
+export interface ObjectifLigne {
+  pdv_id: number
+  numero: string | null
+  nom: string
+  localite: string | null
+  objectif: number
+  realise: number
+}
+
+export interface CampagneDetail extends Campagne {
+  lignes: ObjectifLigne[]
+}
+
+export interface ObjectifsImportBilan {
+  simulation: boolean
+  campagne_id: number | null
+  remplace: boolean
+  colonne: string
+  lignes_lues: number
+  retenus: number
+  objectif_total: number
+  modifies: { numero: string; nom: string; avant: number; apres: number }[]
+  retires: PdvLigne[]
+  anomalies: { ligne: number; numero: string | null; nom: string | null; motif: string }[]
 }

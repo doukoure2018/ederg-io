@@ -3,13 +3,22 @@ from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Cookie, Request, Response
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.deps import Db, UtilisateurAuthentifie, erreur, journaliser
-from app.models import JetonRafraichissement, Utilisateur, maintenant
-from app.schemas import ChangementMotDePasse, Connexion, SessionLue, UtilisateurLu
+from app.models import AccesPin, JetonRafraichissement, Utilisateur, maintenant
+from app.schemas import (
+    AppareilPin,
+    ChangementMotDePasse,
+    Connexion,
+    ConnexionPin,
+    CreationPin,
+    PinCree,
+    SessionLue,
+    UtilisateurLu,
+)
 from app.security import (
     creer_jeton_acces,
     hacher_jeton,
@@ -50,6 +59,8 @@ def _ouvrir_session(db: Session, reponse: Response, requete: Request, utilisateu
 
 
 def revoquer_sessions(db: Session, utilisateur_id: int) -> None:
+    """Ferme toutes les sessions du compte et efface ses codes PIN, sur tous ses appareils."""
+    db.execute(delete(AccesPin).where(AccesPin.utilisateur_id == utilisateur_id))
     db.execute(
         update(JetonRafraichissement)
         .where(JetonRafraichissement.utilisateur_id == utilisateur_id, JetonRafraichissement.revoque_le.is_(None))
@@ -143,3 +154,74 @@ def changer_mot_de_passe(
     session = _ouvrir_session(db, reponse, requete, utilisateur)
     db.commit()
     return session
+
+
+# --- Code PIN ----------------------------------------------------------------------------
+# Le PIN remplace le mot de passe sur un appareil où l'on s'est déjà connecté. Il est lié à cet
+# appareil par un secret aléatoire : connaître les 4 chiffres sans l'appareil ne donne rien.
+
+PIN_MAX_ECHECS = 5
+
+
+@router.post("/pin", status_code=201)
+def creer_pin(donnees: CreationPin, requete: Request, db: Db, utilisateur: UtilisateurAuthentifie) -> PinCree:
+    if not verifier_mot_de_passe(donnees.mot_de_passe, utilisateur.mot_de_passe_hash):
+        raise erreur(400, "MOT_DE_PASSE_INCORRECT", "Le mot de passe est incorrect.")
+    if utilisateur.doit_changer_mot_de_passe:
+        raise erreur(400, "MOT_DE_PASSE_TEMPORAIRE", "Choisissez d'abord votre mot de passe définitif.")
+    if donnees.appareil:
+        db.execute(delete(AccesPin).where(AccesPin.appareil_hash == hacher_jeton(donnees.appareil)))
+    secret, hash_ = nouveau_jeton_rafraichissement()
+    db.add(
+        AccesPin(
+            utilisateur_id=utilisateur.id,
+            appareil_hash=hash_,
+            pin_hash=hacher_mot_de_passe(donnees.pin),
+            appareil=(requete.headers.get("user-agent") or "")[:255] or None,
+        )
+    )
+    journaliser(db, utilisateur, "PIN_CREE", utilisateur)
+    db.commit()
+    return PinCree(appareil=secret)
+
+
+@router.post("/connexion-pin")
+def connexion_pin(donnees: ConnexionPin, requete: Request, reponse: Response, db: Db) -> SessionLue:
+    oublie = erreur(401, "PIN_INDISPONIBLE", "Ce code PIN n'est plus valable. Connectez-vous avec votre mot de passe.")
+    acces = db.scalar(select(AccesPin).where(AccesPin.appareil_hash == hacher_jeton(donnees.appareil)).with_for_update())
+    if acces is None:
+        raise oublie
+    utilisateur = db.get(Utilisateur, acces.utilisateur_id)
+    if utilisateur is None or not utilisateur.actif or utilisateur.doit_changer_mot_de_passe:
+        db.delete(acces)
+        db.commit()
+        raise oublie
+
+    if not verifier_mot_de_passe(donnees.pin, acces.pin_hash):
+        acces.echecs += 1
+        restants = PIN_MAX_ECHECS - acces.echecs
+        if restants <= 0:
+            db.delete(acces)
+            journaliser(db, None, "PIN_BLOQUE", utilisateur)
+            db.commit()
+            raise erreur(
+                401, "PIN_BLOQUE", "Trop de codes faux : le code PIN est supprimé. Connectez-vous avec votre mot de passe."
+            )
+        db.commit()
+        raise erreur(
+            401, "PIN_INCORRECT", f"Code incorrect. Encore {restants} essai{'s' if restants > 1 else ''}."
+        )
+
+    acces.echecs = 0
+    acces.dernier_usage = maintenant()
+    utilisateur.derniere_connexion = maintenant()
+    session = _ouvrir_session(db, reponse, requete, utilisateur)
+    db.commit()
+    return session
+
+
+@router.post("/pin/oublier", status_code=204)
+def oublier_pin(donnees: AppareilPin, db: Db) -> None:
+    """Supprime le PIN de cet appareil. Le secret de l'appareil suffit : il ne sert qu'à cela et à se connecter."""
+    db.execute(delete(AccesPin).where(AccesPin.appareil_hash == hacher_jeton(donnees.appareil)))
+    db.commit()

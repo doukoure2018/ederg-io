@@ -4,11 +4,14 @@ import Layout from './components/Layout'
 import Accueil from './pages/Accueil'
 import Commande from './pages/Commande'
 import Commandes from './pages/Commandes'
+import CodePin from './pages/CodePin'
 import Connexion from './pages/Connexion'
+import CreerPin from './pages/CreerPin'
 import Ecarts from './pages/Ecarts'
 import Entrepot from './pages/Entrepot'
 import Entrepots from './pages/Entrepots'
 import MotDePasse from './pages/MotDePasse'
+import Objectifs from './pages/Objectifs'
 import PointDeVente from './pages/PointDeVente'
 import Decodeurs from './pages/Decodeurs'
 import PointsDeVente from './pages/PointsDeVente'
@@ -17,12 +20,14 @@ import Rapports from './pages/Rapports'
 import Utilisateurs from './pages/Utilisateurs'
 
 export default function App() {
-  const { utilisateur, chargement } = useAuth()
+  const { utilisateur, chargement, pinPropose } = useAuth()
 
   if (chargement) return <div className="plein-ecran muet">Chargement…</div>
   if (!utilisateur) return <Connexion />
   // Mot de passe temporaire : rien d'autre n'est accessible tant qu'il n'est pas remplacé.
   if (utilisateur.doit_changer_mot_de_passe) return <MotDePasse impose />
+
+  if (pinPropose) return <CreerPin />
 
   const gestionnaire = utilisateur.role === 'ADMIN' || utilisateur.role === 'LOGISTIQUE'
 
@@ -31,6 +36,7 @@ export default function App() {
       <Route element={<Layout />}>
         <Route index element={<Accueil />} />
         <Route path="mot-de-passe" element={<MotDePasse />} />
+        <Route path="code-pin" element={<CodePin />} />
         <Route path="commandes" element={<Commandes />} />
         <Route path="commandes/:id" element={<Commande />} />
         {gestionnaire && (
@@ -43,6 +49,8 @@ export default function App() {
             <Route path="rapports" element={<Rapports />} />
             <Route path="rapports/:id" element={<Rapport />} />
             <Route path="ecarts" element={<Ecarts />} />
+            <Route path="objectifs" element={<Objectifs />} />
+            <Route path="objectifs/:id" element={<Objectifs />} />
           </>
         )}
         {utilisateur.role === 'ADMIN' && <Route path="utilisateurs" element={<Utilisateurs />} />}

@@ -1,85 +1,205 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { LIBELLE_ROLE } from '../api'
 import { useAuth } from '../auth'
+import Icone, { type NomIcone } from './Icone'
+
+interface Lien {
+  vers: string
+  libelle: string
+  icone: NomIcone
+  fin?: boolean
+}
+
+const AUJOURD_HUI = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+
+function initiales(nom: string): string {
+  const mots = nom.trim().split(/\s+/)
+  return ((mots[0]?.[0] ?? '') + (mots.length > 1 ? mots[mots.length - 1][0] : '')).toUpperCase()
+}
 
 export default function Layout() {
   const { utilisateur, deconnecter } = useAuth()
-  const [ouvert, setOuvert] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const [compte, setCompte] = useState(false)
+  const refCompte = useRef<HTMLDivElement>(null)
   const { pathname } = useLocation()
 
-  // Sur téléphone, le menu se referme dès qu'on change de page.
-  useEffect(() => setOuvert(false), [pathname])
+  // Changer de page referme le menu du téléphone et celui du compte.
+  useEffect(() => {
+    setMenu(false)
+    setCompte(false)
+  }, [pathname])
+
+  useEffect(() => {
+    if (!compte) return
+    const fermer = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !refCompte.current?.contains(e.target as Node)) setCompte(false)
+    }
+    document.addEventListener('pointerdown', fermer)
+    document.addEventListener('keydown', fermer)
+    return () => {
+      document.removeEventListener('pointerdown', fermer)
+      document.removeEventListener('keydown', fermer)
+    }
+  }, [compte])
 
   if (!utilisateur) return null
   const gestionnaire = utilisateur.role !== 'SUIVI_ENTREPOT'
 
+  const groupes: { titre?: string; liens: Lien[] }[] = gestionnaire
+    ? [
+        {
+          titre: 'Au quotidien',
+          liens: [
+            { vers: '/', libelle: 'Tableau de bord', icone: 'accueil', fin: true },
+            { vers: '/commandes', libelle: 'Commandes', icone: 'commandes' },
+            { vers: '/rapports', libelle: 'Rapports Canal+', icone: 'rapports' },
+            { vers: '/ecarts', libelle: 'Écarts', icone: 'ecarts' },
+            { vers: '/objectifs', libelle: 'Objectifs', icone: 'objectifs' },
+          ],
+        },
+        {
+          titre: 'Stock',
+          liens: [
+            { vers: '/entrepots', libelle: 'Entrepôts', icone: 'entrepots' },
+            { vers: '/points-de-vente', libelle: 'Points de vente', icone: 'pdv' },
+            { vers: '/decodeurs', libelle: 'Décodeurs transférés', icone: 'decodeurs' },
+          ],
+        },
+        ...(utilisateur.role === 'ADMIN'
+          ? [{ titre: 'Administration', liens: [{ vers: '/utilisateurs', libelle: 'Utilisateurs', icone: 'utilisateurs' as NomIcone }] }]
+          : []),
+      ]
+    : [
+        {
+          liens: [
+            { vers: '/', libelle: 'Accueil', icone: 'accueil', fin: true },
+            { vers: '/commandes', libelle: 'Commandes à préparer', icone: 'commandes' },
+          ],
+        },
+      ]
+
+  // Barre du bas sur téléphone : les écrans de tous les jours, le reste derrière « Plus ».
+  const onglets: Lien[] = gestionnaire
+    ? [
+        { vers: '/', libelle: 'Accueil', icone: 'accueil', fin: true },
+        { vers: '/commandes', libelle: 'Commandes', icone: 'commandes' },
+        { vers: '/rapports', libelle: 'Rapports', icone: 'rapports' },
+        { vers: '/objectifs', libelle: 'Objectifs', icone: 'objectifs' },
+      ]
+    : [
+        { vers: '/', libelle: 'Accueil', icone: 'accueil', fin: true },
+        { vers: '/commandes', libelle: 'Commandes', icone: 'commandes' },
+      ]
+
   return (
     <div className="coquille">
-      <header className={ouvert ? 'barre ouverte' : 'barre'}>
+      <aside className={menu ? 'barre ouverte' : 'barre'} id="menu-principal">
         <div className="barre-tete">
           <NavLink to="/" className="marque">
+            <img src="/icone.svg" alt="" width="30" height="30" />
+            EDERG Stock
+          </NavLink>
+          <button type="button" className="barre-fermer" aria-label="Fermer le menu" onClick={() => setMenu(false)}>
+            <Icone nom="fermer" />
+          </button>
+        </div>
+        <nav className="navigation" aria-label="Navigation principale">
+          {groupes.map((g, i) => (
+            <div className="groupe" key={g.titre ?? i}>
+              {g.titre && <p>{g.titre}</p>}
+              {g.liens.map((l) => (
+                <NavLink key={l.vers} to={l.vers} end={l.fin}>
+                  <Icone nom={l.icone} />
+                  {l.libelle}
+                </NavLink>
+              ))}
+            </div>
+          ))}
+          <div className="groupe groupe-compte">
+            <p>Mon compte</p>
+            <NavLink to="/code-pin">
+              <Icone nom="cle" />
+              Code PIN
+            </NavLink>
+            <NavLink to="/mot-de-passe">
+              <Icone nom="cadenas" />
+              Mot de passe
+            </NavLink>
+            <button type="button" onClick={deconnecter}>
+              <Icone nom="sortie" />
+              Déconnexion
+            </button>
+          </div>
+        </nav>
+      </aside>
+
+      <div className="scene">
+        <header className="haut">
+          <NavLink to="/" className="marque haut-marque">
             <img src="/icone.svg" alt="" width="28" height="28" />
             EDERG Stock
           </NavLink>
-          <button
-            type="button"
-            className="bouton-menu"
-            aria-expanded={ouvert}
-            aria-controls="menu-principal"
-            onClick={() => setOuvert(!ouvert)}
-          >
-            {ouvert ? 'Fermer' : 'Menu'}
-          </button>
-        </div>
-        <div className="barre-corps" id="menu-principal">
-          <nav className="navigation" aria-label="Navigation principale">
-            {gestionnaire ? (
-              <>
-                <p className="groupe">Au quotidien</p>
-                <NavLink to="/" end>
-                  Tableau de bord
+          <p className="haut-date">
+            <Icone nom="calendrier" taille={18} />
+            {AUJOURD_HUI.format(new Date())}
+          </p>
+          <div className="compte" ref={refCompte}>
+            <button
+              type="button"
+              className="compte-bouton"
+              aria-expanded={compte}
+              aria-haspopup="menu"
+              onClick={() => setCompte(!compte)}
+            >
+              <span className="avatar" aria-hidden="true">
+                {initiales(utilisateur.nom)}
+              </span>
+              <span className="compte-identite">
+                <strong>{utilisateur.nom}</strong>
+                <span>{LIBELLE_ROLE[utilisateur.role]}</span>
+              </span>
+            </button>
+            {compte && (
+              <div className="compte-menu" role="menu">
+                <p>
+                  <strong>{utilisateur.nom}</strong>
+                  <span>{LIBELLE_ROLE[utilisateur.role]}</span>
+                </p>
+                <NavLink to="/code-pin" role="menuitem">
+                  <Icone nom="cle" taille={18} />
+                  Code PIN
                 </NavLink>
-                <NavLink to="/commandes">Commandes</NavLink>
-                <NavLink to="/rapports">Rapports Canal+</NavLink>
-                <NavLink to="/ecarts">Écarts</NavLink>
-                <p className="groupe">Stock</p>
-                <NavLink to="/entrepots">Entrepôts</NavLink>
-                <NavLink to="/points-de-vente">Points de vente</NavLink>
-                <NavLink to="/decodeurs">Décodeurs transférés</NavLink>
-                {utilisateur.role === 'ADMIN' && (
-                  <>
-                    <p className="groupe">Administration</p>
-                    <NavLink to="/utilisateurs">Utilisateurs</NavLink>
-                  </>
-                )}
-              </>
-            ) : (
-              <>
-                <NavLink to="/" end>
-                  Accueil
+                <NavLink to="/mot-de-passe" role="menuitem">
+                  <Icone nom="cadenas" taille={18} />
+                  Mot de passe
                 </NavLink>
-                <NavLink to="/commandes">Commandes à préparer</NavLink>
-              </>
+                <button type="button" role="menuitem" onClick={deconnecter}>
+                  <Icone nom="sortie" taille={18} />
+                  Déconnexion
+                </button>
+              </div>
             )}
-          </nav>
-          <div className="compte">
-            <div className="compte-identite">
-              <strong>{utilisateur.nom}</strong>
-              <span>{LIBELLE_ROLE[utilisateur.role]}</span>
-            </div>
-            <div className="compte-actions">
-              <NavLink to="/mot-de-passe">Mot de passe</NavLink>
-              <button type="button" onClick={deconnecter}>
-                Déconnexion
-              </button>
-            </div>
           </div>
-        </div>
-      </header>
-      <main className="contenu">
-        <Outlet />
-      </main>
+        </header>
+        <main className="contenu">
+          <Outlet />
+        </main>
+      </div>
+
+      <nav className="onglets" aria-label="Navigation rapide">
+        {onglets.map((l) => (
+          <NavLink key={l.vers} to={l.vers} end={l.fin}>
+            <Icone nom={l.icone} taille={22} />
+            {l.libelle}
+          </NavLink>
+        ))}
+        <button type="button" aria-expanded={menu} aria-controls="menu-principal" onClick={() => setMenu(true)}>
+          <Icone nom="plus" taille={22} />
+          Plus
+        </button>
+      </nav>
     </div>
   )
 }

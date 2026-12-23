@@ -56,6 +56,25 @@ class JetonRafraichissement(Base):
     appareil: Mapped[str | None] = mapped_column(String(255))
 
 
+class AccesPin(Base):
+    """Code PIN d'un compte sur UN appareil.
+
+    Le PIN ne vaut rien seul : il faut aussi le secret que l'appareil a reçu à la création, et dont
+    seul le hachage est conservé ici. Après trop de codes faux, l'accès est supprimé.
+    """
+
+    __tablename__ = "acces_pin"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    utilisateur_id: Mapped[int] = mapped_column(ForeignKey("utilisateurs.id", ondelete="CASCADE"), index=True)
+    appareil_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    pin_hash: Mapped[str] = mapped_column(String(255))
+    echecs: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    appareil: Mapped[str | None] = mapped_column(String(255))
+    cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
+    dernier_usage: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class JournalAction(Base):
     """Trace des actions sensibles (qui a créé, modifié ou réinitialisé quel compte)."""
 
@@ -281,6 +300,36 @@ class CommandeDecodeur(Base):
     decodeur_id: Mapped[int] = mapped_column(ForeignKey("decodeurs.id", ondelete="CASCADE"), index=True)
     scanne_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
     scanne_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
+
+
+class CampagneObjectifs(Base):
+    """Une campagne d'objectifs de recrutements (ex. « ACTE 2 ») sur une période, importée d'un fichier."""
+
+    __tablename__ = "campagnes_objectifs"
+    __table_args__ = (CheckConstraint("date_fin >= date_debut", name="ck_campagnes_objectifs_periode"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nom: Mapped[str] = mapped_column(String(80), unique=True)
+    date_debut: Mapped[date] = mapped_column(Date)
+    date_fin: Mapped[date] = mapped_column(Date)
+    nom_fichier: Mapped[str | None] = mapped_column(String(255))
+    importe_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
+    importe_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
+
+
+class ObjectifPdv(Base):
+    """L'objectif d'un point de vente dans une campagne : un nombre de recrutements à atteindre."""
+
+    __tablename__ = "objectifs_pdv"
+    __table_args__ = (
+        UniqueConstraint("campagne_id", "pdv_id", name="uq_objectifs_pdv_campagne_pdv"),
+        CheckConstraint("objectif >= 0", name="ck_objectifs_pdv_positif"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    campagne_id: Mapped[int] = mapped_column(ForeignKey("campagnes_objectifs.id", ondelete="CASCADE"), index=True)
+    pdv_id: Mapped[int] = mapped_column(ForeignKey("points_de_vente.id", ondelete="CASCADE"))
+    objectif: Mapped[int] = mapped_column(Integer)
 
 
 class Parametre(Base):

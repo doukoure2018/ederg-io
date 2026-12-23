@@ -79,6 +79,35 @@ class ChangementMotDePasse(BaseModel):
     nouveau: NouveauMotDePasse
 
 
+def _pin_valide(v: str) -> str:
+    if not re.fullmatch(r"\d{4}", v):
+        raise ValueError("Le code PIN contient exactement 4 chiffres.")
+    if len(set(v)) == 1 or v in ("1234", "4321", "0123"):
+        raise ValueError("Ce code est trop facile à deviner. Choisissez-en un autre.")
+    return v
+
+
+class CreationPin(BaseModel):
+    """Le mot de passe est redemandé : un téléphone laissé ouvert ne suffit pas à poser un PIN."""
+
+    pin: Annotated[str, AfterValidator(_pin_valide)]
+    mot_de_passe: str = Field(max_length=128)
+    # Secret déjà détenu par l'appareil, s'il a déjà un PIN : celui-ci est alors remplacé.
+    appareil: str | None = Field(default=None, max_length=200)
+
+
+class AppareilPin(BaseModel):
+    appareil: str = Field(min_length=20, max_length=200)
+
+
+class ConnexionPin(AppareilPin):
+    pin: str = Field(max_length=12)
+
+
+class PinCree(BaseModel):
+    appareil: str
+
+
 class SessionLue(BaseModel):
     jeton_acces: str
     utilisateur: UtilisateurLu
@@ -431,3 +460,51 @@ class TableauDeBord(BaseModel):
     entrepots_stock_bas: list[AlerteEntrepot]
     activite: list[JourActivite]
     meilleurs_pdvs: list[ActivitePdv]
+
+
+class CampagneLue(BaseModel):
+    id: int
+    nom: str
+    date_debut: date
+    date_fin: date
+    nom_fichier: str | None
+    importe_par: str | None
+    importe_le: datetime
+    nb_pdv: int  # points de vente qui ont un objectif supérieur à zéro
+    objectif: int
+    realise: int
+    # Dernier jour de la période couvert par un rapport Canal+ importé : au-delà, le réalisé n'est pas connu.
+    rapports_jusquau: date | None
+
+
+class ObjectifLigne(BaseModel):
+    pdv_id: int
+    numero: str | None
+    nom: str
+    localite: str | None
+    objectif: int
+    realise: int
+
+
+class CampagneDetail(CampagneLue):
+    lignes: list[ObjectifLigne]
+
+
+class ObjectifModifie(BaseModel):
+    numero: str
+    nom: str
+    avant: int
+    apres: int
+
+
+class ObjectifsImportBilan(BaseModel):
+    simulation: bool
+    campagne_id: int | None
+    remplace: bool  # une campagne du même nom existe : ses objectifs sont remplacés par ceux du fichier
+    colonne: str  # en-tête de la colonne lue comme objectif
+    lignes_lues: int
+    retenus: int
+    objectif_total: int
+    modifies: list[ObjectifModifie]
+    retires: list[PdvLigne]  # présents dans la campagne existante mais absents du fichier
+    anomalies: list[PdvAnomalie]
