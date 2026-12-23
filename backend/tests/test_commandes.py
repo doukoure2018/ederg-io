@@ -318,3 +318,54 @@ def test_confirmer_le_parametrage_classe_les_decodeurs_a_part(client, logi, scan
     livrer(N[3:4])
     assert txt(parametres=False) == f"{N[3]}\r\n"
     assert client.post("/api/decodeurs/parametrage", headers=logi, params={"attendus": 1}).json() == {"nombre": 1}
+
+
+def test_remettre_un_decodeur_a_parametrer(client, logi, scan, lieux):
+    c = commander(client, logi, lieux, quantite=2)
+    for numero in N[:2]:
+        scanner(client, scan, c["id"], numero)
+    client.post(f"/api/commandes/{c['id']}/envoyer", headers=scan)
+    client.post(f"/api/commandes/{c['id']}/valider", headers=logi)
+    client.post("/api/decodeurs/parametrage", headers=logi, params={"attendus": 2})
+    classes = client.get("/api/decodeurs", headers=logi, params={"transferes": True, "parametres": True}).json()["elements"]
+    cible = next(d for d in classes if d["numero"] == N[0])
+
+    assert client.post(f"/api/decodeurs/{cible['id']}/a-parametrer", headers=scan).status_code == 403
+    r = client.post(f"/api/decodeurs/{cible['id']}/a-parametrer", headers=logi)
+    assert r.status_code == 200 and r.json()["parametre_le"] is None and r.json()["commande_id"] == c["id"]
+    assert client.post(f"/api/decodeurs/{cible['id']}/a-parametrer", headers=logi).json()["detail"]["code"] == "DEJA_A_PARAMETRER"
+    r = client.get("/api/exports/decodeurs.txt", headers=logi, params={"transferes": True, "parametres": False})
+    assert r.text == f"{N[0]}\r\n"
+    assert client.post("/api/decodeurs/999999/a-parametrer", headers=logi).status_code == 404
+
+
+def test_lecture_des_numeros_sur_une_photo(client, scan):
+    import io
+    import shutil
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    def envoyer(contenu, nom="photo.png"):
+        return client.post("/api/commandes/lecture-photo", headers=scan, files={"fichier": (nom, contenu, "image/png")})
+
+    assert client.post("/api/commandes/lecture-photo", files={"fichier": ("p.png", b"x", "image/png")}).status_code == 401
+    if shutil.which("tesseract") is None:
+        # Sans Tesseract (poste de développement, CI) : refus propre, jamais d'erreur 500.
+        assert envoyer(b"pas une image").json()["detail"]["code"] == "LECTURE_INDISPONIBLE"
+        pytest.skip("Tesseract absent : la lecture elle-même est vérifiée dans l'image Docker")
+    assert envoyer(b"pas une image").json()["detail"]["code"] == "PHOTO_ILLISIBLE"
+
+    # Un message comme ceux que les points de vente envoient : du texte autour, cinq numéros au milieu.
+    numeros = ["24520093045357", "24520093045963", "24520093050106", "24520093048488", "24520093045256"]
+    image = Image.new("RGB", (1000, 900), "#d9dde3")
+    dessin = ImageDraw.Draw(image)
+    police = ImageFont.load_default(size=64)
+    dessin.text((60, 30), "Kits reserves = 9", fill="#222", font=police)
+    for i, numero in enumerate(numeros):
+        dessin.text((60, 140 + 100 * i), numero, fill="#111", font=police)
+    dessin.text((60, 660), "Wora dist 622 00 11 22", fill="#222", font=police)
+    tampon = io.BytesIO()
+    image.save(tampon, "PNG")
+    r = envoyer(tampon.getvalue())
+    assert r.status_code == 200, r.text
+    assert [n["numero"] for n in r.json()] == numeros

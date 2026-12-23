@@ -8,13 +8,14 @@
    Ou elle rejette : les numéros sont oubliés et la quantité redevient disponible.
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
 from app.deps import Db, Gestionnaire, UtilisateurCourant, erreur, journaliser
 from app.fichiers import normaliser_numero
+from app.lecture_photo import LectureIndisponible, PhotoIllisible, lire_numeros
 from app.models import (
     Commande,
     CommandeDecodeur,
@@ -28,7 +29,7 @@ from app.models import (
     maintenant,
 )
 from app.routers.entrepots import disponibles
-from app.schemas import CommandeCreation, CommandeLue, DecodeurScanne, LieuCourt, Motif, PdvCourt, Scan
+from app.schemas import CommandeCreation, CommandeLue, DecodeurScanne, LieuCourt, Motif, NumeroPhoto, PdvCourt, Scan
 
 router = APIRouter(prefix="/api/commandes", tags=["commandes"])
 
@@ -159,6 +160,23 @@ def _lieu(db: Session, decodeur: Decodeur) -> str:
     if decodeur.etat == EtatDecodeur.VENDU.value:
         return "est déjà vendu"
     return "a été retiré du stock"
+
+
+@router.post("/lecture-photo")
+def lire_photo(fichier: UploadFile, _: UtilisateurCourant) -> list[NumeroPhoto]:
+    """Rend les numéros à 14 chiffres écrits en clair sur une photo (SMS, liste). Rien n'est enregistré."""
+    contenu = fichier.file.read(12 * 1024 * 1024 + 1)
+    if len(contenu) > 12 * 1024 * 1024:
+        raise erreur(413, "PHOTO_TROP_LOURDE", "Cette photo est trop lourde (12 Mo au plus).")
+    try:
+        numeros = lire_numeros(contenu)
+    except PhotoIllisible:
+        raise erreur(422, "PHOTO_ILLISIBLE", "Ce fichier n'est pas une photo lisible.") from None
+    except LectureIndisponible:
+        raise erreur(
+            503, "LECTURE_INDISPONIBLE", "La lecture de photo est indisponible pour le moment. Saisissez les numéros à la main."
+        ) from None
+    return [NumeroPhoto(numero=n.numero, a_verifier=n.a_verifier) for n in numeros]
 
 
 @router.post("/{commande_id}/scans")

@@ -135,6 +135,23 @@ def confirmer_parametrage(
     return ParametrageConfirme(nombre=len(ids))
 
 
+@router.post("/{decodeur_id}/a-parametrer")
+def remettre_a_parametrer(decodeur_id: int, db: Db, acteur: Gestionnaire) -> DecodeurLu:
+    """Annule la confirmation pour un décodeur classé par erreur : il revient dans la liste à paramétrer."""
+    decodeur = db.get(Decodeur, decodeur_id, with_for_update=True)
+    if decodeur is None:
+        raise erreur(404, "DECODEUR_INTROUVABLE", "Ce décodeur n'existe pas.")
+    if decodeur.parametre_le is None:
+        raise erreur(409, "DEJA_A_PARAMETRER", "Ce décodeur est déjà dans la liste à paramétrer.")
+    decodeur.parametre_le = None
+    decodeur.parametre_par_id = None
+    journaliser(db, acteur, "PARAMETRAGE_ANNULE", decodeur, {"numero": decodeur.numero})
+    db.commit()
+    ligne = db.execute(requete_decodeurs().where(Decodeur.id == decodeur_id)).first()
+    d, entrepot, pdv, commande, le = ligne
+    return _lu(d, entrepot, pdv.nom if pdv else None, commande, le)
+
+
 @router.get("/{decodeur_id}/mouvements")
 def historique(decodeur_id: int, db: Db, _: Gestionnaire) -> list[MouvementLu]:
     if db.get(Decodeur, decodeur_id) is None:

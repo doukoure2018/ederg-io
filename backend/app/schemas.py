@@ -491,3 +491,9 @@ class StockDepartBilan(BaseModel):
 
 class ParametrageConfirme(BaseModel):
     nombre: int
+
+
+class NumeroPhoto(BaseModel):
+    numero: str
+    # Vrai si les lectures successives de la photo ne s'accordent pas sur ce numéro.
+    a_verifier: bool

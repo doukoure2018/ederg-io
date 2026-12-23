@@ -83,6 +83,17 @@ export default function Decodeurs() {
     }
   }
 
+  async function remettre(d: Decodeur) {
+    try {
+      await api(`/api/decodeurs/${d.id}/a-parametrer`, { method: 'POST' })
+      setMessage(`${d.numero} est revenu dans la liste « À paramétrer ».`)
+      setErreur('')
+    } catch (e) {
+      setErreur(messageErreur(e))
+    }
+    charger()
+  }
+
   const pages = resultat ? Math.max(1, Math.ceil(resultat.total / TAILLE)) : 1
   const filtre = Boolean(pdvId || etat || du || au || recherche.trim())
 
@@ -186,6 +197,7 @@ export default function Decodeurs() {
                   <th>Transféré le</th>
                   <th>État</th>
                   {classes && <th>Paramétré le</th>}
+                  {classes && <th aria-label="Action" />}
                 </tr>
               </thead>
               <tbody>
@@ -208,6 +220,13 @@ export default function Decodeurs() {
                     </td>
                     {classes && (
                       <td data-libelle="Paramétré le">{d.parametre_le ? formatDate.format(new Date(d.parametre_le)) : '—'}</td>
+                    )}
+                    {classes && (
+                      <td className="actions">
+                        <button className="bouton discret petit" onClick={() => remettre(d)}>
+                          Remettre à paramétrer
+                        </button>
+                      </td>
                     )}
                   </tr>
                 ))}

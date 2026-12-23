@@ -9,7 +9,7 @@ import {
   type Commande as CommandeType,
 } from '../api'
 import { useAuth } from '../auth'
-import Camera, { cameraDisponible, lirePhoto } from '../components/Camera'
+import Camera, { cameraDisponible, lirePhoto, reduirePhoto } from '../components/Camera'
 import Modale from '../components/Modale'
 
 export default function Commande() {
@@ -229,7 +229,7 @@ function Preparation(props: {
   // Planche d'étiquettes : une photo, tous les codes-barres lus d'un coup, puis contrôle avant l'ajout.
   const photo = useRef<HTMLInputElement>(null)
   const [lecture, setLecture] = useState(false)
-  const [planche, setPlanche] = useState<{ numero: string; coche: boolean }[] | null>(null)
+  const [planche, setPlanche] = useState<{ numero: string; coche: boolean; aVerifier: boolean }[] | null>(null)
   const [ajout, setAjout] = useState('')
 
   async function photographier(fichier: File | undefined) {
@@ -238,15 +238,26 @@ function Preparation(props: {
     setLecture(true)
     setCamera(false)
     try {
-      const lus = await lirePhoto(fichier)
+      // D'abord les codes-barres (planche d'étiquettes) ; s'il n'y en a pas, les numéros écrits en clair
+      // (photo d'un SMS, liste sur papier), lus par le serveur.
+      let lus = (await lirePhoto(fichier).catch(() => [])).map((numero) => ({ numero, aVerifier: false }))
       if (lus.length === 0) {
-        setRetour({ ok: false, texte: 'Aucun code-barres lu sur cette photo. Rapprochez-vous, évitez les reflets et reprenez la photo.' })
+        const corps = new FormData()
+        corps.append('fichier', await reduirePhoto(fichier), 'photo.jpg')
+        const ecrits = await api<{ numero: string; a_verifier: boolean }[]>('/api/commandes/lecture-photo', { method: 'POST', body: corps })
+        lus = ecrits.map((n) => ({ numero: n.numero, aVerifier: n.a_verifier }))
+      }
+      if (lus.length === 0) {
+        setRetour({
+          ok: false,
+          texte: 'Aucun numéro lu sur cette photo. Rapprochez-vous, évitez les reflets et reprenez la photo.',
+        })
       } else {
         const deja = new Set((commande.decodeurs ?? []).flatMap((d) => [d.numero, d.numero_carte]))
-        setPlanche(lus.map((numero) => ({ numero, coche: !deja.has(numero) })))
+        setPlanche(lus.map((l) => ({ ...l, coche: !deja.has(l.numero) })))
       }
-    } catch {
-      setRetour({ ok: false, texte: 'La photo n’a pas pu être lue. Vérifiez le réseau et réessayez.' })
+    } catch (e) {
+      setRetour({ ok: false, texte: messageErreur(e) })
     } finally {
       setLecture(false)
       if (photo.current) photo.current.value = ''
@@ -254,7 +265,7 @@ function Preparation(props: {
   }
 
   async function ajouterPlanche() {
-    const choisis = (planche ?? []).filter((l) => l.coche).map((l) => l.numero)
+    const choisis = [...new Set((planche ?? []).filter((l) => l.coche).map((l) => l.numero.trim()).filter(Boolean))]
     // Les refus sont regroupés par motif : vingt fois la même phrase ne se lit pas.
     const refus = new Map<string, string[]>()
     let ajoutes = 0
@@ -339,16 +350,15 @@ function Preparation(props: {
             ref={photo}
             type="file"
             accept="image/*"
-            capture="environment"
             hidden
             onChange={(e) => photographier(e.target.files?.[0])}
           />
           <button type="button" className="bouton discret large" disabled={lecture} onClick={() => photo.current?.click()}>
-            {lecture ? 'Lecture de la photo…' : 'Photographier une planche d’étiquettes'}
+            {lecture ? 'Lecture de la photo…' : 'Lire les numéros sur une photo'}
           </button>
           <p className="muet petit-texte">
-            Une seule photo de la feuille de codes-barres : tous les numéros sont lus d’un coup, vous les contrôlez
-            avant de les ajouter.
+            Une photo d’une feuille de codes-barres, ou d’une liste de numéros (SMS, papier) : tous les numéros
+            sont lus d’un coup, vous les contrôlez avant de les ajouter.
           </p>
           {cameraDisponible() ? (
             <button type="button" className="bouton discret large" onClick={() => setCamera(!camera)}>
@@ -364,23 +374,34 @@ function Preparation(props: {
       )}
 
       {planche && (
-        <Modale titre="Codes-barres lus sur la photo" onFermer={() => (ajout ? undefined : setPlanche(null))}>
+        <Modale titre="Numéros lus sur la photo" onFermer={() => (ajout ? undefined : setPlanche(null))}>
           <p>
-            <strong>{planche.length} code(s) lu(s).</strong> Comptez les étiquettes de la feuille : s’il en manque,
-            ajoutez-les ensuite à la main ou reprenez la photo.
+            <strong>{planche.length} numéro(s) lu(s).</strong> Comparez-les à la photo : corrigez un chiffre mal lu
+            directement dans la case, décochez ce qui ne doit pas être ajouté. S’il en manque, ajoutez-les ensuite à
+            la main.
           </p>
+          {planche.some((l) => l.aVerifier) && (
+            <p className="alerte ambre">Les numéros marqués « à vérifier » ont été lus avec un doute.</p>
+          )}
           <ul className="liste-planche">
             {planche.map((l, i) => (
-              <li key={l.numero}>
-                <label className="case">
-                  <input
-                    type="checkbox"
-                    checked={l.coche}
-                    disabled={!!ajout}
-                    onChange={(e) => setPlanche(planche.map((x, j) => (j === i ? { ...x, coche: e.target.checked } : x)))}
-                  />
-                  <code>{l.numero}</code>
-                </label>
+              <li key={i}>
+                <input
+                  type="checkbox"
+                  aria-label={`Ajouter ${l.numero}`}
+                  checked={l.coche}
+                  disabled={!!ajout}
+                  onChange={(e) => setPlanche(planche.map((x, j) => (j === i ? { ...x, coche: e.target.checked } : x)))}
+                />
+                <input
+                  className="numero-lu"
+                  inputMode="numeric"
+                  aria-label={`Numéro ${i + 1}`}
+                  value={l.numero}
+                  disabled={!!ajout}
+                  onChange={(e) => setPlanche(planche.map((x, j) => (j === i ? { ...x, numero: e.target.value } : x)))}
+                />
+                {l.aVerifier && <span className="pastille ambre">à vérifier</span>}
               </li>
             ))}
           </ul>

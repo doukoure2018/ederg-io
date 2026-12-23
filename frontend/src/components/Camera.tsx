@@ -138,3 +138,20 @@ export default function Camera({ onCode, onErreur }: { onCode: (code: string) =>
     </div>
   )
 }
+
+/** Réduit une photo avant l'envoi au serveur : quelques centaines de Ko au lieu de plusieurs Mo sur le réseau mobile. */
+export async function reduirePhoto(photo: Blob, cote = 2000): Promise<Blob> {
+  try {
+    const image = await createImageBitmap(photo)
+    const echelle = Math.min(1, cote / Math.max(image.width, image.height))
+    const toile = document.createElement('canvas')
+    toile.width = Math.round(image.width * echelle)
+    toile.height = Math.round(image.height * echelle)
+    toile.getContext('2d')!.drawImage(image, 0, 0, toile.width, toile.height)
+    image.close()
+    const reduite = await new Promise<Blob | null>((fini) => toile.toBlob(fini, 'image/jpeg', 0.85))
+    return reduite ?? photo
+  } catch {
+    return photo
+  }
+}
