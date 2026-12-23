@@ -71,6 +71,7 @@ export interface Decodeur {
   modifie_le: string
   commande_id: number | null
   transfere_le: string | null
+  parametre_le: string | null
 }
 
 export interface Mouvement {

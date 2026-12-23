@@ -104,15 +104,16 @@ def decodeurs(
     transferes: bool = False,
     du: date | None = None,
     au: date | None = None,
+    parametres: bool | None = None,
 ) -> Response:
-    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au)
+    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au, parametres)
     lignes = db.execute(requete.order_by(Decodeur.id).limit(200_000))
     return _classeur(
         "decodeurs",
         "Décodeurs",
-        ["Numéro", "N° de carte", "État", "Entrepôt", "N° point de vente", "Point de vente", "Commande n°", "Transféré le"],
+        ["Numéro", "N° de carte", "État", "Entrepôt", "N° point de vente", "Point de vente", "Commande n°", "Transféré le", "Paramétré le"],
         [
-            [d.numero, d.numero_carte, LIBELLE_ETAT.get(d.etat, d.etat), entrepot, p.numero if p else None, p.nom if p else None, commande, le]
+            [d.numero, d.numero_carte, LIBELLE_ETAT.get(d.etat, d.etat), entrepot, p.numero if p else None, p.nom if p else None, commande, le, d.parametre_le]
             for d, entrepot, p, commande, le in lignes
         ],
     )
@@ -129,9 +130,10 @@ def decodeurs_txt(
     transferes: bool = False,
     du: date | None = None,
     au: date | None = None,
+    parametres: bool | None = None,
 ) -> Response:
     """Fichier texte : un numéro de décodeur par ligne, rien d'autre."""
-    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au)
+    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au, parametres)
     numeros = [d.numero for d, *_ in db.execute(requete.order_by(Decodeur.id).limit(200_000))]
     return Response(
         "".join(f"{n}\r\n" for n in numeros),

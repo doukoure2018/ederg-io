@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, formatDate, formatNombre, LIBELLE_ETAT, messageErreur, type Decodeur, type PointDeVente } from '../api'
 import BoutonExport from '../components/BoutonExport'
+import ChoixPdv from '../components/ChoixPdv'
+import Modale from '../components/Modale'
 
 const TAILLE = 50
 const COULEUR: Record<string, string> = { CHEZ_PDV: 'pastille vert', VENDU: 'pastille gris', RETIRE: 'pastille ambre' }
@@ -17,6 +19,11 @@ export default function Decodeurs() {
   const [page, setPage] = useState(1)
   const [resultat, setResultat] = useState<{ total: number; elements: Decodeur[] } | null>(null)
   const [erreur, setErreur] = useState('')
+  // Deux listes : ce qui reste à paramétrer chez Canal+, et ce qui l'a déjà été (classé à part).
+  const [classes, setClasses] = useState(false)
+  const [confirmation, setConfirmation] = useState(false)
+  const [envoi, setEnvoi] = useState(false)
+  const [message, setMessage] = useState('')
 
   useEffect(() => {
     api<PointDeVente[]>('/api/points-de-vente')
@@ -25,7 +32,7 @@ export default function Decodeurs() {
   }, [])
 
   // Les mêmes filtres servent à la liste et aux exports : un export contient ce que l'écran montre.
-  const filtres = new URLSearchParams({ transferes: 'true' })
+  const filtres = new URLSearchParams({ transferes: 'true', parametres: String(classes) })
   if (pdvId) filtres.set('pdv_id', pdvId)
   if (etat) filtres.set('etat', etat)
   if (du) filtres.set('du', du)
@@ -55,6 +62,27 @@ export default function Decodeurs() {
     }
   }
 
+  async function confirmer() {
+    if (!resultat) return
+    setEnvoi(true)
+    const params = new URLSearchParams(filtres)
+    params.delete('transferes')
+    params.delete('parametres')
+    params.set('attendus', String(resultat.total))
+    try {
+      const { nombre } = await api<{ nombre: number }>(`/api/decodeurs/parametrage?${params}`, { method: 'POST' })
+      setMessage(`${formatNombre.format(nombre)} décodeur(s) classé(s) comme paramétrés. Ils sont dans « Déjà paramétrés ».`)
+      setErreur('')
+    } catch (e) {
+      setErreur(messageErreur(e))
+    } finally {
+      setEnvoi(false)
+      setConfirmation(false)
+      setPage(1)
+      charger()
+    }
+  }
+
   const pages = resultat ? Math.max(1, Math.ceil(resultat.total / TAILLE)) : 1
   const filtre = Boolean(pdvId || etat || du || au || recherche.trim())
 
@@ -66,13 +94,42 @@ export default function Decodeurs() {
           <div className="rangee">
             <BoutonExport chemin={`/api/exports/decodeurs.txt?${requete}`} libelle="Exporter (.txt)" />
             <BoutonExport chemin={`/api/exports/decodeurs?${requete}`} />
+            {!classes && (
+              <button className="bouton principal" onClick={() => setConfirmation(true)}>
+                Confirmer le paramétrage
+              </button>
+            )}
           </div>
         )}
       </div>
+      <div className="segments" role="tablist" aria-label="Liste affichée">
+        {[false, true].map((c) => (
+          <button
+            key={String(c)}
+            role="tab"
+            aria-selected={classes === c}
+            className={classes === c ? 'actif' : undefined}
+            onClick={() => {
+              setClasses(c)
+              setPage(1)
+              setResultat(null)
+              setMessage('')
+            }}
+          >
+            {c ? 'Déjà paramétrés' : 'À paramétrer'}
+          </button>
+        ))}
+      </div>
       <p className="muet">
-        Les décodeurs remis aux points de vente par une commande validée. L’export .txt contient un numéro par ligne,
-        pour les décodeurs affichés avec les filtres ci-dessous.
+        {classes
+          ? 'Les décodeurs dont le paramétrage a été confirmé. Ils ne reviennent plus dans la liste à paramétrer.'
+          : 'Les décodeurs remis aux points de vente et pas encore paramétrés. Exportez le .txt (un numéro par ligne), faites le paramétrage, puis confirmez : la liste se vide et ces décodeurs sont classés à part.'}
       </p>
+      {message && (
+        <p className="succes" role="status">
+          {message}
+        </p>
+      )}
 
       <div className="filtres">
         <input
@@ -83,15 +140,7 @@ export default function Decodeurs() {
           value={recherche}
           onChange={(e) => filtrer(setRecherche)(e.target.value)}
         />
-        <select aria-label="Point de vente" value={pdvId} onChange={(e) => filtrer(setPdvId)(e.target.value)}>
-          <option value="">Tous les points de vente</option>
-          {pdvs.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.nom}
-              {p.numero ? ` (${p.numero})` : ''}
-            </option>
-          ))}
-        </select>
+        <ChoixPdv pdvs={pdvs} valeur={pdvId} onChoisir={filtrer(setPdvId)} />
         <select aria-label="État" value={etat} onChange={(e) => filtrer(setEtat)(e.target.value)}>
           <option value="">Tous les états</option>
           <option value="CHEZ_PDV">En stock chez le point de vente</option>
@@ -120,7 +169,9 @@ export default function Decodeurs() {
         <p className="muet vide">
           {filtre
             ? 'Aucun décodeur ne correspond à ces critères.'
-            : 'Aucun décodeur transféré pour l’instant. Ils apparaissent ici dès qu’une commande est validée.'}
+            : classes
+              ? 'Aucun paramétrage confirmé pour l’instant.'
+              : 'Rien à paramétrer. Les décodeurs apparaissent ici dès qu’une commande est validée.'}
         </p>
       )}
       {resultat !== null && resultat.total > 0 && (
@@ -134,6 +185,7 @@ export default function Decodeurs() {
                   <th>Commande</th>
                   <th>Transféré le</th>
                   <th>État</th>
+                  {classes && <th>Paramétré le</th>}
                 </tr>
               </thead>
               <tbody>
@@ -154,6 +206,9 @@ export default function Decodeurs() {
                     <td data-libelle="État">
                       <span className={COULEUR[d.etat] ?? 'pastille'}>{LIBELLE_ETAT[d.etat]}</span>
                     </td>
+                    {classes && (
+                      <td data-libelle="Paramétré le">{d.parametre_le ? formatDate.format(new Date(d.parametre_le)) : '—'}</td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -173,6 +228,27 @@ export default function Decodeurs() {
             </div>
           </div>
         </>
+      )}
+      {confirmation && resultat && (
+        <Modale titre="Confirmer le paramétrage" onFermer={() => (envoi ? undefined : setConfirmation(false))}>
+          <p>
+            <strong>{formatNombre.format(resultat.total)} décodeur(s)</strong>
+            {filtre ? ' (ceux qui répondent aux filtres affichés)' : ''} vont quitter cette liste et être classés dans
+            « Déjà paramétrés ».
+          </p>
+          <p className="muet">
+            Confirmez seulement après avoir exporté le fichier .txt et fait le paramétrage : ces numéros ne seront plus
+            proposés à l’export de la liste à paramétrer.
+          </p>
+          <div className="modale-actions">
+            <button className="bouton discret" disabled={envoi} onClick={() => setConfirmation(false)}>
+              Annuler
+            </button>
+            <button className="bouton principal" disabled={envoi} onClick={confirmer}>
+              {envoi ? 'Classement…' : `Classer ${formatNombre.format(resultat.total)} décodeur(s)`}
+            </button>
+          </div>
+        </Modale>
       )}
     </>
   )

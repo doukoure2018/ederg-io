@@ -2,11 +2,11 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
-from app.deps import Db, Gestionnaire, erreur
+from app.deps import Db, Gestionnaire, erreur, journaliser
 from app.models import Commande, CommandeDecodeur, Decodeur, Entrepot, EtatDecodeur, MouvementStock, PointDeVente, Utilisateur
-from app.schemas import DecodeurLu, LieuCourt, MouvementLu, PageDecodeurs, Retrait
+from app.schemas import DecodeurLu, LieuCourt, MouvementLu, PageDecodeurs, ParametrageConfirme, Retrait
 
 router = APIRouter(prefix="/api/decodeurs", tags=["décodeurs"])
 
@@ -29,6 +29,7 @@ def _lu(
         modifie_le=decodeur.modifie_le,
         commande_id=commande_id,
         transfere_le=transfere_le,
+        parametre_le=decodeur.parametre_le,
     )
 
 
@@ -40,6 +41,7 @@ def requete_decodeurs(
     transferes: bool = False,
     du: date | None = None,
     au: date | None = None,
+    parametres: bool | None = None,
 ):
     """Décodeurs avec leur lieu et la commande validée qui les a remis au point de vente.
 
@@ -58,6 +60,8 @@ def requete_decodeurs(
     if recherche and recherche.strip():
         motif = f"%{''.join(recherche.split()).upper()}%"
         filtres.append(Decodeur.numero.like(motif) | Decodeur.numero_carte.like(motif))
+    if parametres is not None:
+        filtres.append(Decodeur.parametre_le.is_not(None) if parametres else Decodeur.parametre_le.is_(None))
     if du is not None:
         filtres.append(Commande.cloture_le >= datetime.combine(du, time.min, tzinfo=timezone.utc))
     if au is not None:
@@ -83,16 +87,52 @@ def lister(
     transferes: bool = False,
     du: date | None = None,
     au: date | None = None,
+    parametres: bool | None = None,
     page: Annotated[int, Query(ge=1)] = 1,
     taille: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> PageDecodeurs:
-    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au)
+    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au, parametres)
     total = db.scalar(select(func.count()).select_from(requete.subquery()))
     lignes = db.execute(requete.order_by(Decodeur.id.desc()).limit(taille).offset((page - 1) * taille))
     return PageDecodeurs(
         total=total,
         elements=[_lu(d, e, p.nom if p else None, commande, le) for d, e, p, commande, le in lignes],
     )
+
+
+@router.post("/parametrage")
+def confirmer_parametrage(
+    db: Db,
+    acteur: Gestionnaire,
+    attendus: Annotated[int, Query(ge=1)],
+    pdv_id: int | None = None,
+    etat: EtatDecodeur | None = None,
+    recherche: str | None = None,
+    du: date | None = None,
+    au: date | None = None,
+) -> ParametrageConfirme:
+    """Classe comme paramétrés les décodeurs transférés qui répondent aux filtres de l'écran.
+
+    `attendus` est le nombre que l'écran affichait : si la liste a changé entre-temps (une commande validée
+    pendant l'export), rien n'est classé, sinon des décodeurs jamais exportés seraient rangés avec les autres.
+    """
+    requete = requete_decodeurs(None, pdv_id, etat, recherche, True, du, au, parametres=False)
+    ids = [d.id for d, *_ in db.execute(requete.with_for_update(of=Decodeur))]
+    if len(ids) != attendus:
+        raise erreur(
+            409,
+            "LISTE_MODIFIEE",
+            f"La liste a changé : {len(ids)} décodeurs à paramétrer au lieu de {attendus}. "
+            "Rechargez la page, refaites l'export, puis confirmez.",
+        )
+    db.execute(
+        update(Decodeur)
+        .where(Decodeur.id.in_(ids))
+        .values(parametre_le=datetime.now(timezone.utc), parametre_par_id=acteur.id, modifie_le=Decodeur.modifie_le)
+    )
+    journaliser(db, acteur, "PARAMETRAGE_CONFIRME", None, {"nombre": len(ids), "pdv_id": pdv_id})
+    db.commit()
+    return ParametrageConfirme(nombre=len(ids))
 
 
 @router.get("/{decodeur_id}/mouvements")

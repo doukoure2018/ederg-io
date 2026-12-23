@@ -281,3 +281,40 @@ def test_liste_et_export_des_decodeurs_transferes(client, logi, scan, lieux):
     assert r.text == f"{N[2]}\r\n"
     assert client.get("/api/exports/decodeurs.txt", headers=scan).status_code == 403
     assert client.get("/api/exports/decodeurs.txt").status_code == 401
+
+
+def test_confirmer_le_parametrage_classe_les_decodeurs_a_part(client, logi, scan, lieux):
+    def livrer(numeros):
+        c = commander(client, logi, lieux, quantite=len(numeros))
+        for numero in numeros:
+            scanner(client, scan, c["id"], numero)
+        client.post(f"/api/commandes/{c['id']}/envoyer", headers=scan)
+        assert client.post(f"/api/commandes/{c['id']}/valider", headers=logi).status_code == 200
+
+    def total(**params):
+        return client.get("/api/decodeurs", headers=logi, params={"transferes": True, **params}).json()["total"]
+
+    def txt(**params):
+        return client.get("/api/exports/decodeurs.txt", headers=logi, params={"transferes": True, **params}).text
+
+    livrer(N[:2])
+    assert (total(parametres=False), total(parametres=True)) == (2, 0)
+
+    # Une commande validée entre l'export et la confirmation : rien n'est classé.
+    livrer(N[2:3])
+    r = client.post("/api/decodeurs/parametrage", headers=logi, params={"attendus": 2})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "LISTE_MODIFIEE"
+    assert total(parametres=False) == 3
+
+    assert client.post("/api/decodeurs/parametrage", headers=scan, params={"attendus": 3}).status_code == 403
+    r = client.post("/api/decodeurs/parametrage", headers=logi, params={"attendus": 3})
+    assert r.status_code == 200 and r.json() == {"nombre": 3}
+    assert (total(parametres=False), total(parametres=True), total()) == (0, 3, 3)
+    page = client.get("/api/decodeurs", headers=logi, params={"transferes": True, "parametres": True}).json()
+    assert all(d["parametre_le"] for d in page["elements"])
+    assert txt(parametres=False) == "" and txt(parametres=True) == f"{N[0]}\r\n{N[1]}\r\n{N[2]}\r\n"
+
+    # Les suivants forment une nouvelle liste, sans ceux qui sont déjà classés.
+    livrer(N[3:4])
+    assert txt(parametres=False) == f"{N[3]}\r\n"
+    assert client.post("/api/decodeurs/parametrage", headers=logi, params={"attendus": 1}).json() == {"nombre": 1}

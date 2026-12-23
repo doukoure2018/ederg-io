@@ -1693,3 +1693,92 @@ circle.serie-4 { stroke: var(--serie-4); }
   min-height: 2.5rem;
   margin: 0;
 }
+
+.segments {
+  display: inline-flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  margin-bottom: 0.75rem;
+  background: var(--gris-fond);
+  border-radius: 0.6rem;
+}
+
+.segments button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  padding: 0.5rem 0.9rem;
+  border-radius: 0.45rem;
+  cursor: pointer;
+}
+
+.segments button.actif {
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.filtre-pdv {
+  position: relative;
+  min-width: 15rem;
+}
+
+.filtre-pdv input {
+  width: 100%;
+  padding-right: 2.25rem;
+}
+
+.filtre-pdv-effacer {
+  position: absolute;
+  right: 0.35rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 50%;
+}
+
+.filtre-pdv-liste {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  right: 0;
+  min-width: 17rem;
+  margin: 0;
+  padding: 0.25rem;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--trait);
+  border-radius: 0.6rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  max-height: 20rem;
+  overflow-y: auto;
+}
+
+.filtre-pdv-liste li {
+  padding: 0.55rem 0.65rem;
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+
+.filtre-pdv-liste li.actif {
+  background: var(--gris-fond);
+}
+
+.filtres .filtre-pdv {
+  flex: 0 1 17rem;
+}
+
+@media (max-width: 700px) {
+  .filtres .filtre-pdv {
+    flex: 1 1 100%;
+  }
+}

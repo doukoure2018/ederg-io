@@ -257,6 +257,7 @@ class DecodeurLu(BaseModel):
     # Commande validée qui a remis le décodeur au point de vente, et date de cette validation.
     commande_id: int | None = None
     transfere_le: datetime | None = None
+    parametre_le: datetime | None = None
 
 
 class PageDecodeurs(BaseModel):
@@ -486,3 +487,7 @@ class StockDepartBilan(BaseModel):
     total: int
     modifies: list[StockDepartModifie]  # points de vente dont le stock de départ change
     anomalies: list[PdvAnomalie]
+
+
+class ParametrageConfirme(BaseModel):
+    nombre: int

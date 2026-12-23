@@ -148,6 +148,9 @@ class Decodeur(Base):
     etat: Mapped[str] = mapped_column(String(20), default=EtatDecodeur.RESERVE.value)
     entrepot_id: Mapped[int | None] = mapped_column(ForeignKey("entrepots.id"))
     pdv_id: Mapped[int | None] = mapped_column(ForeignKey("points_de_vente.id"))
+    # Paramétrage chez Canal+ confirmé : le décodeur quitte la liste « à paramétrer » et n'est plus réexporté.
+    parametre_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    parametre_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
     cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
     modifie_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant, onupdate=maintenant)
 
