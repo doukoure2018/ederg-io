@@ -212,3 +212,23 @@ def test_recrutements_tnt_comptes_a_part(client, logistique):
     ]
     t = tableau(client, logistique)
     assert (t["activite"][0]["recrutements"], t["activite"][0]["recrutements_tnt"]) == (1, 2)
+
+
+def test_un_abonne_qui_reabonne_plusieurs_fois_compte_a_chaque_fois(client, logistique):
+    client.post("/api/points-de-vente", headers=logistique, json={"numero": "100", "nom": "PDV CENT"})
+    ku = [
+        # Le même abonné réabonne à 10:00 (deux lignes : offre et taxe) puis de nouveau à 10:05.
+        ligne("100", "PDV CENT", "7001", "REAAP", "EVDD", "EVASION", "24410000009999", jour=HIER, heure="10:00"),
+        ligne("100", "PDV CENT", "7001", "REAAP", "EVDD", "Tarif July      2026", "24410000009999", "3540", jour=HIER, heure="10:00"),
+        ligne("100", "PDV CENT", "7001", "REAAV", "EVDD", "EVASION", "24410000009999", jour=HIER, heure="10:05"),
+        ligne("100", "PDV CENT", "7002", "REAAV", "ACDD", "ACCESS", "24410000008888", jour=HIER, heure="11:00"),
+    ]
+    tnt = [
+        ligne("100", "PDV CENT", "8002", "REAAV", "TNTDD", "EASYTV", "61310000000002", jour=HIER, heure="20:41"),
+        ligne("100", "PDV CENT", "8002", "REAAV", "TNTDD", "EASYTV", "61310000000002", jour=HIER, heure="23:02"),
+    ]
+    importer(client, logistique, rapport(ku, tnt, jour=HIER))
+    p = client.get("/api/performances", headers=logistique).json()
+    assert (p["reabonnements"], p["reabonnements_tnt"]) == (3, 2)
+    assert (p["par_jour"][0]["reabonnements"], p["par_jour"][0]["reabonnements_tnt"]) == (3, 2)
+    assert tableau(client, logistique)["activite"][0]["reabonnements"] == 5

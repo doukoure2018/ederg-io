@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Query
-from sqlalchemy import case, distinct, func, select
+from sqlalchemy import String, case, distinct, func, select
 from sqlalchemy.orm import Session
 
 from app.deps import Db, Gestionnaire, erreur, journaliser
@@ -56,16 +56,29 @@ def _abonnes(mouvements: tuple[str, ...], tnt: bool):
     return func.count(distinct(case((RapportLigne.cmouvmt.in_(mouvements) & (_TNT if tnt else ~_TNT), RapportLigne.numabo))))
 
 
+# Une opération de réabonnement = un abonné à un instant donné. Canal+ écrit plusieurs lignes pour la même
+# opération (offre, taxe, options) : elles portent le même abonné et la même heure. Un abonné qui
+# réabonne trois fois dans la journée compte donc trois fois, comme dans le rapport.
+_OPERATION = func.concat(RapportLigne.numabo, "|", func.coalesce(func.cast(RapportLigne.date_mouvement, String), ""))
+
+
+def _operations(mouvements: tuple[str, ...], tnt: bool | None):
+    condition = RapportLigne.cmouvmt.in_(mouvements)
+    if tnt is not None:
+        condition = condition & (_TNT if tnt else ~_TNT)
+    return func.count(distinct(case((condition, _OPERATION))))
+
+
 _COMPTEURS = (
     _abonnes(("CREAT",), False),
     _abonnes(("CREAT",), True),
-    _abonnes(REABONNEMENTS, False),
-    _abonnes(REABONNEMENTS, True),
+    _operations(REABONNEMENTS, False),
+    _operations(REABONNEMENTS, True),
 )
 
 
 def activite_par_pdv(db: Session, debut: date, fin: date, limite: int | None = None) -> list[ActivitePdv]:
-    """Recrutements et réabonnements par point de vente, comptés en abonnés et non en lignes du rapport.
+    """Recrutements (en abonnés) et réabonnements (en opérations) par point de vente, jamais en lignes.
 
     Recrutement = mouvement CREAT du groupe KU (satellite). Les CREAT du tableau TNT sont comptés à part.
     """
@@ -204,7 +217,7 @@ def tableau_de_bord(db: Db, _: Gestionnaire, jours: Annotated[int, Query(ge=1, l
 
     reabos = dict(
         db.execute(
-            select(RapportLigne.import_id, func.count(distinct(RapportLigne.numabo)))
+            select(RapportLigne.import_id, _operations(REABONNEMENTS, None))
             .join(ImportRapport, ImportRapport.id == RapportLigne.import_id)
             .where(
                 ImportRapport.statut == "ACTIF",

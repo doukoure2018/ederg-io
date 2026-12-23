@@ -66,7 +66,8 @@ export default function Performances() {
       <p className="muet">
         Recrutements et réabonnements de chaque point de vente, d’après les rapports Canal+ importés. Un recrutement
         est un mouvement CREAT du groupe KU (satellite), donc un décodeur vendu ; les CREAT du tableau TNT sont
-        comptés à part. « Par jour » donne le détail à chaque date.
+        comptés à part. Les réabonnements (REAAP et REAAV) sont comptés par opération. « Par jour » donne le détail à
+        chaque date.
       </p>
 
       <div className="filtres">

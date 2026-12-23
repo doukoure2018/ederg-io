@@ -119,8 +119,9 @@ export default function Rapport() {
             <span className="muet">{rapport ? `le ${jour(rapport.date_debut)}` : ''}</span>
           </div>
           <p className="muet petit-texte">
-            Nombre d’abonnés par point de vente ce jour-là. Recrutement : mouvement CREAT du groupe KU (satellite).
-            Recrutement TNT : mouvement CREAT du tableau TNT, en bas du rapport.
+            Recrutement : mouvement CREAT du groupe KU (satellite), compté par abonné. Recrutement TNT : mouvement
+            CREAT du tableau TNT, en bas du rapport. Réabonnement : mouvements REAAP et REAAV, comptés par opération
+            (un abonné qui réabonne deux fois dans la journée compte deux fois).
           </p>
           <ActiviteParPdv lignes={activite} />
         </>
