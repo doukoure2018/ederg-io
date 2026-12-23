@@ -135,10 +135,15 @@ def decodeurs_txt(
     """Fichier texte : un numéro de décodeur par ligne, rien d'autre."""
     requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au, parametres)
     numeros = [d.numero for d, *_ in db.execute(requete.order_by(Decodeur.id).limit(200_000))]
+    # Nom du fichier : point de vente choisi, nombre de décodeurs, date. Sans point de vente : « decodeurs ».
+    pdv = db.get(PointDeVente, pdv_id) if pdv_id is not None else None
+    nom = re.sub(r"[^A-Za-z0-9]+", "-", sans_accents(pdv.nom)).strip("-") if pdv else ""
     return Response(
         "".join(f"{n}\r\n" for n in numeros),
         media_type="text/plain; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="decodeurs_{date.today().isoformat()}.txt"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{nom or "decodeurs"}-{len(numeros)}-{date.today().isoformat()}.txt"'
+        },
     )
 
 

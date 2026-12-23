@@ -279,6 +279,10 @@ def test_liste_et_export_des_decodeurs_transferes(client, logi, scan, lieux):
     assert r.text == f"{N[0]}\r\n{N[1]}\r\n{N[2]}\r\n"
     r = client.get("/api/exports/decodeurs.txt", headers=logi, params={"transferes": True, "pdv_id": autre["id"]})
     assert r.text == f"{N[2]}\r\n"
+    # Le fichier porte le nom du point de vente, le nombre de décodeurs et la date.
+    assert f'filename="PDV-DEUX-CENTS-1-{aujourd_hui.isoformat()}.txt"' in r.headers["content-disposition"]
+    r = client.get("/api/exports/decodeurs.txt", headers=logi, params={"transferes": True})
+    assert f'filename="decodeurs-3-{aujourd_hui.isoformat()}.txt"' in r.headers["content-disposition"]
     assert client.get("/api/exports/decodeurs.txt", headers=scan).status_code == 403
     assert client.get("/api/exports/decodeurs.txt").status_code == 401
 
