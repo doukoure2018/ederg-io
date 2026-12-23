@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { api, formatNombre, LIBELLE_ECART, messageErreur, type Recrutement } from '../api'
+import { api, EXPLICATION_ECART, formatNombre, LIBELLE_ECART, messageErreur, type Recrutement } from '../api'
 import BoutonExport from '../components/BoutonExport'
 import TableRecrutements from '../components/TableRecrutements'
 import TraiterEcart from '../components/TraiterEcart'
@@ -45,9 +45,23 @@ export default function Ecarts() {
     <>
       <h1>Écarts</h1>
       <p className="muet">
-        Recrutements du rapport que le stock n’explique pas. Un écart ne modifie le stock que si le décodeur était chez
-        un point de vente.
+        Un écart est une vente déclarée par Canal+ que le système n’arrive pas à faire correspondre à son stock : un
+        point à vérifier, pas forcément une erreur. Une fois la cause corrigée, réimportez le rapport et l’écart
+        disparaît.
       </p>
+      {types.length > 0 && (
+        <details className="aide-ecarts">
+          <summary>Que veut dire chaque écart ?</summary>
+          <ul className="liste-ecarts">
+            {types.map(([code]) => (
+              <li key={code}>
+                <strong>{LIBELLE_ECART[code] ?? code}</strong>
+                {EXPLICATION_ECART[code] && <span className="muet">{EXPLICATION_ECART[code]}</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       <div className="filtres">
         <select aria-label="Type d’écart" value={type} onChange={(e) => setType(e.target.value)}>

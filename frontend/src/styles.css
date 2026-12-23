@@ -1798,3 +1798,55 @@ circle.serie-4 { stroke: var(--serie-4); }
     flex: 1 1 100%;
   }
 }
+
+.liste-ecarts {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.liste-ecarts li {
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--trait);
+  border-left: 3px solid var(--ambre);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.liste-ecarts li strong,
+.liste-ecarts li span {
+  display: block;
+}
+
+.liste-ecarts li span {
+  font-size: 0.9rem;
+  margin-top: 0.15rem;
+}
+
+.liste-bilan li.ligne-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.liste-bilan li.ligne-action .bouton {
+  flex: none;
+}
+
+.aide-ecarts {
+  margin-bottom: 1rem;
+}
+
+.aide-ecarts summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 0.6rem;
+}
+
+.section-titre h3 {
+  margin: 0;
+}

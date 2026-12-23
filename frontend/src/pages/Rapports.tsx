@@ -4,6 +4,7 @@ import {
   api,
   formatDate,
   formatNombre,
+  EXPLICATION_ECART,
   LIBELLE_ECART,
   messageErreur,
   periode,
@@ -164,6 +165,31 @@ function ImportRapportModale(props: { onFermer: () => void; onImporte: (id: numb
     }
   }
 
+  // Création, depuis l'aperçu, des points de vente que le rapport cite et que la liste n'a pas.
+  const [creation, setCreation] = useState('')
+  const [crees, setCrees] = useState('')
+
+  async function creer(pdvs: ImportBilan['pdvs_inconnus']) {
+    setCreation(pdvs.length > 1 ? 'tous' : pdvs[0].numero)
+    setErreur('')
+    setCrees('')
+    const refus: string[] = []
+    let faits = 0
+    for (const p of pdvs) {
+      try {
+        await api('/api/points-de-vente', { method: 'POST', body: { numero: p.numero, nom: p.nom || `Point de vente ${p.numero}` } })
+        faits += 1
+      } catch (e) {
+        refus.push(`${p.numero} : ${messageErreur(e)}`)
+      }
+    }
+    setCreation('')
+    if (faits > 0) setCrees(`${faits} point(s) de vente créé(s). L’aperçu a été recalculé.`)
+    // L'aperçu est refait : les lignes de ces points de vente se rapprochent maintenant.
+    if (faits > 0) await envoyer(true)
+    if (refus.length > 0) setErreur(refus.join(' ; '))
+  }
+
   const nbEcarts = apercu ? Object.values(apercu.ecarts).reduce((a, b) => a + b, 0) : 0
 
   return (
@@ -220,38 +246,61 @@ function ImportRapportModale(props: { onFermer: () => void; onImporte: (id: numb
 
           {nbEcarts > 0 && (
             <>
-              <h3>Écarts</h3>
-              <dl className="repartition">
-                {Object.entries(apercu.ecarts).map(([code, nombre]) => (
-                  <div key={code}>
-                    <dt>{LIBELLE_ECART[code] ?? code}</dt>
-                    <dd>{formatNombre.format(nombre)}</dd>
-                  </div>
-                ))}
-              </dl>
+              <h3>Écarts ({formatNombre.format(nbEcarts)})</h3>
               <p className="muet petit-texte">
-                Un écart ne bloque pas l’import. Vous pourrez le traiter ensuite, puis réimporter le rapport pour
-                recalculer.
+                Un écart est une vente déclarée par Canal+ que le système n’arrive pas à faire correspondre à son
+                stock. Rien n’est faux dans le rapport : c’est un point à vérifier. Un écart ne bloque pas l’import ;
+                une fois la cause corrigée, réimportez le rapport et il disparaît.
               </p>
+              <ul className="liste-ecarts">
+                {Object.entries(apercu.ecarts).map(([code, nombre]) => (
+                  <li key={code}>
+                    <strong>
+                      {formatNombre.format(nombre)} × {LIBELLE_ECART[code] ?? code}
+                    </strong>
+                    {EXPLICATION_ECART[code] && <span className="muet">{EXPLICATION_ECART[code]}</span>}
+                  </li>
+                ))}
+              </ul>
             </>
           )}
 
           {apercu.pdvs_inconnus.length > 0 && (
             <>
-              <h3>Points de vente absents de votre liste ({apercu.pdvs_inconnus.length})</h3>
+              <div className="section-titre">
+                <h3>Points de vente absents de votre liste ({apercu.pdvs_inconnus.length})</h3>
+                <button className="bouton discret petit" disabled={!!creation} onClick={() => creer(apercu.pdvs_inconnus)}>
+                  {creation === 'tous' ? 'Création…' : `Créer les ${apercu.pdvs_inconnus.length}`}
+                </button>
+              </div>
+              <p className="muet petit-texte">
+                Le rapport cite ces points de vente, mais ils n’existent pas chez vous : leurs ventes ne peuvent pas
+                être suivies. Créez-les ici avec le numéro et le nom du rapport ; l’aperçu est recalculé aussitôt. La
+                localité se complète ensuite dans « Points de vente ».
+              </p>
               <ul className="liste-bilan">
                 {apercu.pdvs_inconnus.map((p) => (
-                  <li key={p.numero}>
-                    <code>{p.numero}</code> {p.nom}
-                    <span className="muet">
-                      {' '}
-                      · {p.lignes} ligne{p.lignes > 1 ? 's' : ''}
-                      {p.recrutements > 0 && `, ${p.recrutements} recrutement${p.recrutements > 1 ? 's' : ''}`}
+                  <li key={p.numero} className="ligne-action">
+                    <span>
+                      <code>{p.numero}</code> {p.nom}
+                      <span className="muet">
+                        {' '}
+                        · {p.lignes} ligne{p.lignes > 1 ? 's' : ''}
+                        {p.recrutements > 0 && `, ${p.recrutements} recrutement${p.recrutements > 1 ? 's' : ''}`}
+                      </span>
                     </span>
+                    <button className="bouton discret petit" disabled={!!creation} onClick={() => creer([p])}>
+                      {creation === p.numero ? 'Création…' : 'Créer'}
+                    </button>
                   </li>
                 ))}
               </ul>
             </>
+          )}
+          {crees && (
+            <p className="succes" role="status">
+              {crees}
+            </p>
           )}
 
           {erreur && (

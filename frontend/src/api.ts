@@ -169,6 +169,20 @@ export const LIBELLE_ECART: Record<string, string> = {
   RETIRE: 'Vendu mais retiré du stock',
 }
 
+/** Ce que chaque écart veut dire, et ce qu'il faut faire. Affiché partout où un écart est nommé. */
+export const EXPLICATION_ECART: Record<string, string> = {
+  CARTE_INCONNUE:
+    'Canal+ déclare la vente d’un décodeur dont le numéro n’a jamais été scanné dans une commande, et le point de vente n’a plus de stock de départ pour la couvrir. À vérifier : d’où vient ce décodeur ?',
+  PDV_DIFFERENT:
+    'Le décodeur a été remis à un point de vente, mais c’est un autre qui l’a vendu. Il a peut-être été prêté ou revendu entre points de vente.',
+  PDV_INCONNU:
+    'La vente vient d’un point de vente qui n’existe pas dans votre liste. Créez-le, puis réimportez le rapport.',
+  ENCORE_EN_ENTREPOT:
+    'Le décodeur est vendu alors que sa commande n’est pas encore validée : pour le système, il est toujours en entrepôt. Validez la commande, puis réimportez le rapport.',
+  DEJA_VENDU: 'Ce décodeur figurait déjà comme vendu dans un rapport précédent. Il apparaît deux fois chez Canal+.',
+  RETIRE: 'Le décodeur avait été retiré du stock (cassé, perdu, rendu) et il est pourtant vendu.',
+}
+
 export const LIBELLE_MOUVEMENT_CANAL: Record<string, string> = {
   CREAT: 'Recrutements',
   REAAP: 'Réabonnements à échéance',
