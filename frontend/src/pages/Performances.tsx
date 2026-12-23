@@ -1,26 +1,49 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { api, formatNombre, jour, messageErreur, type Performances as Donnees } from '../api'
+import { api, formatNombre, jour, messageErreur, type ImportRapport, type Performances as Donnees } from '../api'
 import ActiviteParPdv from '../components/ActiviteParPdv'
 import BoutonExport from '../components/BoutonExport'
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
-function ilYA(jours: number) {
-  const d = new Date()
-  d.setDate(d.getDate() - jours)
+const date = (j: string) => {
+  const [a, m, d] = j.split('-').map(Number)
+  return new Date(a, m - 1, d)
+}
+
+function decaler(j: string, jours: number) {
+  const d = date(j)
+  d.setDate(d.getDate() + jours)
   return iso(d)
 }
 
-const PERIODES = [
-  { libelle: '7 jours', jours: 6 },
-  { libelle: '30 jours', jours: 29 },
-  { libelle: '90 jours', jours: 89 },
-]
+const AUJOURD_HUI = () => iso(new Date())
+const duree = (du: string, au: string) => Math.round((date(au).getTime() - date(du).getTime()) / 86_400_000) + 1
+
+/** Les raccourcis de période. `dernier` est le jour du dernier rapport importé. */
+function raccourcis(dernier: string | null) {
+  const auj = AUJOURD_HUI()
+  const d = new Date()
+  return [
+    ...(dernier ? [{ libelle: 'Dernier rapport', du: dernier, au: dernier }] : []),
+    { libelle: '7 jours', du: decaler(auj, -6), au: auj },
+    { libelle: '30 jours', du: decaler(auj, -29), au: auj },
+    { libelle: 'Ce mois', du: iso(new Date(d.getFullYear(), d.getMonth(), 1)), au: auj },
+    {
+      libelle: 'Mois dernier',
+      du: iso(new Date(d.getFullYear(), d.getMonth() - 1, 1)),
+      au: iso(new Date(d.getFullYear(), d.getMonth(), 0)),
+    },
+  ]
+}
+
+const JOUR_COURT = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })
 
 /** Recrutements de chaque point de vente sur une période, d'après les rapports Canal+ importés. */
 export default function Performances() {
-  const [du, setDu] = useState(ilYA(29))
-  const [au, setAu] = useState(iso(new Date()))
+  const [du, setDu] = useState(decaler(AUJOURD_HUI(), -29))
+  const [au, setAu] = useState(AUJOURD_HUI())
+  // Tous les jours pour lesquels un rapport est importé, du plus récent au plus ancien.
+  const [joursImportes, setJoursImportes] = useState<string[]>([])
   const [recherche, setRecherche] = useState('')
   const [actifsSeulement, setActifsSeulement] = useState(false)
   const [parJour, setParJour] = useState(false)
@@ -39,6 +62,19 @@ export default function Performances() {
   useEffect(() => {
     charger()
   }, [charger])
+
+  useEffect(() => {
+    api<ImportRapport[]>('/api/rapports')
+      .then((rapports) => setJoursImportes([...new Set(rapports.map((r) => r.date_debut))].sort().reverse()))
+      .catch(() => setJoursImportes([]))
+  }, [])
+
+  const choisir = (debut: string, fin: string) => {
+    setDu(debut)
+    setAu(fin)
+  }
+  const pas = duree(du, au)
+  const unSeulJour = du === au
 
   const lignes = useMemo(() => {
     const motif = recherche.trim().toLowerCase()
@@ -71,29 +107,68 @@ export default function Performances() {
         chaque date.
       </p>
 
-      <div className="filtres">
+      <div className="filtres filtre-periode">
         <div className="segments" role="group" aria-label="Période">
-          {PERIODES.map((p) => (
-            <button
-              key={p.jours}
-              className={du === ilYA(p.jours) && au === iso(new Date()) ? 'actif' : undefined}
-              onClick={() => {
-                setDu(ilYA(p.jours))
-                setAu(iso(new Date()))
-              }}
-            >
-              {p.libelle}
+          {raccourcis(joursImportes[0] ?? null).map((r) => (
+            <button key={r.libelle} className={du === r.du && au === r.au ? 'actif' : undefined} onClick={() => choisir(r.du, r.au)}>
+              {r.libelle}
             </button>
           ))}
         </div>
         <div className="periode">
+          <button
+            type="button"
+            className="bouton discret petit"
+            aria-label={unSeulJour ? 'Jour précédent' : 'Période précédente'}
+            title={unSeulJour ? 'Jour précédent' : 'Période précédente'}
+            onClick={() => choisir(decaler(du, -pas), decaler(au, -pas))}
+          >
+            ‹
+          </button>
           <label htmlFor="perf-du">Du</label>
-          <input id="perf-du" type="date" value={du} max={au} onChange={(e) => e.target.value && setDu(e.target.value)} />
+          <input
+            id="perf-du"
+            type="date"
+            value={du}
+            max={AUJOURD_HUI()}
+            onChange={(e) => e.target.value && choisir(e.target.value, e.target.value > au ? e.target.value : au)}
+          />
           <label htmlFor="perf-au">au</label>
-          <input id="perf-au" type="date" value={au} min={du} onChange={(e) => e.target.value && setAu(e.target.value)} />
+          <input
+            id="perf-au"
+            type="date"
+            value={au}
+            max={AUJOURD_HUI()}
+            onChange={(e) => e.target.value && choisir(e.target.value < du ? e.target.value : du, e.target.value)}
+          />
+          <button
+            type="button"
+            className="bouton discret petit"
+            aria-label={unSeulJour ? 'Jour suivant' : 'Période suivante'}
+            title={unSeulJour ? 'Jour suivant' : 'Période suivante'}
+            disabled={au >= AUJOURD_HUI()}
+            onClick={() => choisir(decaler(du, pas), decaler(au, pas))}
+          >
+            ›
+          </button>
         </div>
       </div>
-
+      {joursImportes.length > 0 && (
+        <div className="jours-rapport">
+          <span className="muet petit-texte">Voir un seul jour :</span>
+          {joursImportes.slice(0, 14).map((j) => (
+            <button
+              key={j}
+              type="button"
+              className={du === j && au === j ? 'actif' : du <= j && j <= au ? 'dans-periode' : undefined}
+              aria-pressed={du === j && au === j}
+              onClick={() => choisir(j, j)}
+            >
+              {JOUR_COURT.format(date(j))}
+            </button>
+          ))}
+        </div>
+      )}
       {erreur && (
         <p className="alerte" role="alert">
           {erreur}{' '}
@@ -113,7 +188,8 @@ export default function Performances() {
             </p>
           ) : (
             <p className="muet petit-texte">
-              Chiffres calculés sur {donnees.jours_couverts.length} rapport(s) importé(s) :{' '}
+              {unSeulJour ? `Journée du ${jour(du)}` : `Du ${jour(du)} au ${jour(au)} (${pas} jours)`} — chiffres calculés sur{' '}
+              {donnees.jours_couverts.length} rapport(s) importé(s) :{' '}
               {donnees.jours_couverts.length <= 6
                 ? donnees.jours_couverts.map(jour).join(', ')
                 : `du ${jour(donnees.jours_couverts[0])} au ${jour(donnees.jours_couverts[donnees.jours_couverts.length - 1])}`}
