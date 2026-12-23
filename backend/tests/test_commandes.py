@@ -373,3 +373,33 @@ def test_lecture_des_numeros_sur_une_photo(client, scan):
     r = envoyer(tampon.getvalue())
     assert r.status_code == 200, r.text
     assert [n["numero"] for n in r.json()] == numeros
+
+
+def test_corriger_le_numero_d_un_decodeur(client, logi, scan, lieux):
+    c = commander(client, logi, lieux, quantite=2)
+    for numero in N[:2]:
+        scanner(client, scan, c["id"], numero)
+    client.post(f"/api/commandes/{c['id']}/envoyer", headers=scan)
+    client.post(f"/api/commandes/{c['id']}/valider", headers=logi)
+    client.post("/api/decodeurs/parametrage", headers=logi, params={"attendus": 2})
+    liste = client.get("/api/decodeurs", headers=logi, params={"transferes": True}).json()["elements"]
+    cible = next(d for d in liste if d["numero"] == N[0])
+    url = f"/api/decodeurs/{cible['id']}"
+
+    assert client.patch(url, headers=scan, json={"numero": N[4]}).status_code == 403
+    assert client.patch(url, headers=logi, json={"numero": "12"}).json()["detail"]["code"] == "NUMERO_INVALIDE"
+    assert client.patch(url, headers=logi, json={"numero": N[0]}).json()["detail"]["code"] == "NUMERO_INCHANGE"
+    assert client.patch(url, headers=logi, json={"numero": N[1]}).json()["detail"]["code"] == "NUMERO_DEJA_UTILISE"
+
+    r = client.patch(url, headers=logi, json={"numero": f" {N[4][:7]} {N[4][7:]} "})
+    assert r.status_code == 200, r.text
+    # Le bon numéro repasse par la liste à paramétrer ; point de vente et commande ne changent pas.
+    assert (r.json()["numero"], r.json()["parametre_le"], r.json()["commande_id"]) == (N[4], None, c["id"])
+    assert r.json()["pdv"] == cible["pdv"]
+    txt = client.get("/api/exports/decodeurs.txt", headers=logi, params={"transferes": True, "parametres": False}).text
+    assert txt == f"{N[4]}\r\n"
+    historique = client.get(f"{url}/mouvements", headers=logi).json()
+    assert historique[0]["type"] == "CORRECTION" and N[0] in historique[0]["commentaire"]
+    # L'ancien numéro est libre : il peut être scanné de nouveau.
+    autre = commander(client, logi, lieux, quantite=1)
+    assert scanner(client, scan, autre["id"], N[0]).json()["scannes"] == 1

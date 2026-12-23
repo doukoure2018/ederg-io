@@ -6,7 +6,8 @@ from sqlalchemy import func, select, update
 
 from app.deps import Db, Gestionnaire, erreur, journaliser
 from app.models import Commande, CommandeDecodeur, Decodeur, Entrepot, EtatDecodeur, MouvementStock, PointDeVente, Utilisateur
-from app.schemas import DecodeurLu, LieuCourt, MouvementLu, PageDecodeurs, ParametrageConfirme, Retrait
+from app.fichiers import normaliser_numero
+from app.schemas import CorrectionNumero, DecodeurLu, LieuCourt, MouvementLu, PageDecodeurs, ParametrageConfirme, Retrait
 
 router = APIRouter(prefix="/api/decodeurs", tags=["décodeurs"])
 
@@ -149,6 +150,49 @@ def remettre_a_parametrer(decodeur_id: int, db: Db, acteur: Gestionnaire) -> Dec
     db.commit()
     ligne = db.execute(requete_decodeurs().where(Decodeur.id == decodeur_id)).first()
     d, entrepot, pdv, commande, le = ligne
+    return _lu(d, entrepot, pdv.nom if pdv else None, commande, le)
+
+
+@router.patch("/{decodeur_id}")
+def corriger_numero(decodeur_id: int, donnees: CorrectionNumero, db: Db, acteur: Gestionnaire) -> DecodeurLu:
+    """Corrige le numéro d'un décodeur mal scanné ou mal saisi. L'ancien numéro reste dans son historique."""
+    numero, motif = normaliser_numero(donnees.numero)
+    if numero is None:
+        raise erreur(422, "NUMERO_INVALIDE", motif)
+    decodeur = db.get(Decodeur, decodeur_id, with_for_update=True)
+    if decodeur is None:
+        raise erreur(404, "DECODEUR_INTROUVABLE", "Ce décodeur n'existe pas.")
+    if numero == decodeur.numero:
+        raise erreur(409, "NUMERO_INCHANGE", "C'est déjà le numéro de ce décodeur.")
+    if decodeur.etat == EtatDecodeur.VENDU.value:
+        # La vente a été rapprochée du rapport Canal+ grâce à ce numéro : le changer la rendrait fausse.
+        raise erreur(
+            409, "DECODEUR_VENDU", "Ce décodeur est déjà vendu d'après un rapport Canal+ : son numéro ne se modifie plus."
+        )
+    autre = db.scalar(
+        select(Decodeur).where(Decodeur.id != decodeur.id, (Decodeur.numero == numero) | (Decodeur.numero_carte == numero))
+    )
+    if autre is not None:
+        raise erreur(409, "NUMERO_DEJA_UTILISE", f"Le numéro {numero} est déjà celui d'un autre décodeur.")
+    ancien = decodeur.numero
+    decodeur.numero = numero
+    # Le mauvais numéro a peut-être déjà été paramétré : le bon doit repasser par la liste à paramétrer.
+    etait_parametre = decodeur.parametre_le is not None
+    decodeur.parametre_le = None
+    decodeur.parametre_par_id = None
+    db.add(
+        MouvementStock(
+            decodeur_id=decodeur.id,
+            type="CORRECTION",
+            entrepot_id=decodeur.entrepot_id,
+            pdv_id=decodeur.pdv_id,
+            acteur_id=acteur.id,
+            commentaire=f"Numéro corrigé : {ancien} remplacé par {numero}",
+        )
+    )
+    journaliser(db, acteur, "DECODEUR_NUMERO_CORRIGE", decodeur, {"avant": ancien, "apres": numero, "etait_parametre": etait_parametre})
+    db.commit()
+    d, entrepot, pdv, commande, le = db.execute(requete_decodeurs().where(Decodeur.id == decodeur_id)).first()
     return _lu(d, entrepot, pdv.nom if pdv else None, commande, le)
 
 

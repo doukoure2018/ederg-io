@@ -547,3 +547,7 @@ class Performances(BaseModel):
     reabonnements_tnt: int
     points_de_vente: list[PerformancePdv]
     par_jour: list[PerformanceJour]
+
+
+class CorrectionNumero(BaseModel):
+    numero: str = Field(min_length=1, max_length=40)

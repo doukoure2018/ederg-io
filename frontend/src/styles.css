@@ -1899,3 +1899,46 @@ circle.serie-4 { stroke: var(--serie-4); }
   border-bottom: none;
   background: var(--gris-fond);
 }
+
+.haut-actualiser {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-left: auto;
+  margin-right: 0.75rem;
+  padding: 0.45rem 0.8rem;
+  min-height: 2.5rem;
+  border: 1px solid var(--trait);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--encre);
+  font: inherit;
+  font-weight: 600;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.haut-actualiser:hover {
+  background: var(--gris-fond);
+}
+
+.tableau td.actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.tableau td.actions .bouton + .bouton {
+  margin-left: 0.4rem;
+}
+
+@media (max-width: 900px) {
+  .haut-actualiser span {
+    display: none;
+  }
+
+  .haut-actualiser {
+    padding: 0.45rem;
+    min-width: 2.5rem;
+    justify-content: center;
+  }
+}

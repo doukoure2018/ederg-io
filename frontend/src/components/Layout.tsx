@@ -145,6 +145,15 @@ export default function Layout() {
             <Icone nom="calendrier" taille={18} />
             {AUJOURD_HUI.format(new Date())}
           </p>
+          <button
+            type="button"
+            className="haut-actualiser"
+            title="Recharger la page et prendre la dernière version de l’application"
+            onClick={() => window.location.reload()}
+          >
+            <Icone nom="actualiser" taille={18} />
+            <span>Actualiser</span>
+          </button>
           <div className="compte" ref={refCompte}>
             <button
               type="button"

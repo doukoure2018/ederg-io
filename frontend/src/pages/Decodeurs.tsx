@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api, formatDate, formatNombre, LIBELLE_ETAT, messageErreur, type Decodeur, type PointDeVente } from '../api'
 import BoutonExport from '../components/BoutonExport'
@@ -24,6 +24,7 @@ export default function Decodeurs() {
   const [confirmation, setConfirmation] = useState(false)
   const [envoi, setEnvoi] = useState(false)
   const [message, setMessage] = useState('')
+  const [aCorriger, setACorriger] = useState<Decodeur | null>(null)
 
   useEffect(() => {
     api<PointDeVente[]>('/api/points-de-vente')
@@ -197,7 +198,7 @@ export default function Decodeurs() {
                   <th>Transféré le</th>
                   <th>État</th>
                   {classes && <th>Paramétré le</th>}
-                  {classes && <th aria-label="Action" />}
+                  <th aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
@@ -221,13 +222,18 @@ export default function Decodeurs() {
                     {classes && (
                       <td data-libelle="Paramétré le">{d.parametre_le ? formatDate.format(new Date(d.parametre_le)) : '—'}</td>
                     )}
-                    {classes && (
-                      <td className="actions">
+                    <td className="actions">
+                      {d.etat !== 'VENDU' && (
+                        <button className="bouton discret petit" onClick={() => setACorriger(d)}>
+                          Modifier
+                        </button>
+                      )}
+                      {classes && (
                         <button className="bouton discret petit" onClick={() => remettre(d)}>
                           Remettre à paramétrer
                         </button>
-                      </td>
-                    )}
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -269,6 +275,91 @@ export default function Decodeurs() {
           </div>
         </Modale>
       )}
+      {aCorriger && (
+        <CorrigerNumero
+          decodeur={aCorriger}
+          onFermer={() => setACorriger(null)}
+          onCorrige={(avant, apres) => {
+            setACorriger(null)
+            setMessage(`Numéro corrigé : ${avant} remplacé par ${apres}. Le décodeur est dans la liste « À paramétrer ».`)
+            setErreur('')
+            charger()
+          }}
+        />
+      )}
     </>
+  )
+}
+
+function CorrigerNumero(props: { decodeur: Decodeur; onFermer: () => void; onCorrige: (avant: string, apres: string) => void }) {
+  const { decodeur } = props
+  const [numero, setNumero] = useState(decodeur.numero)
+  const [erreur, setErreur] = useState('')
+  const [envoi, setEnvoi] = useState(false)
+  const propre = numero.replace(/\s/g, '')
+
+  async function enregistrer(e: FormEvent) {
+    e.preventDefault()
+    setEnvoi(true)
+    setErreur('')
+    try {
+      const corrige = await api<Decodeur>(`/api/decodeurs/${decodeur.id}`, { method: 'PATCH', body: { numero } })
+      props.onCorrige(decodeur.numero, corrige.numero)
+    } catch (err) {
+      setErreur(messageErreur(err))
+      setEnvoi(false)
+    }
+  }
+
+  return (
+    <Modale titre="Modifier le numéro du décodeur" onFermer={() => (envoi ? undefined : props.onFermer())}>
+      <form onSubmit={enregistrer}>
+        <p>
+          Décodeur <code>{decodeur.numero}</code>
+          {decodeur.pdv ? ` chez ${decodeur.pdv.nom}` : ''}
+          {decodeur.commande_id ? `, commande n° ${decodeur.commande_id}` : ''}.
+        </p>
+        <label className="champ">
+          Numéro correct
+          <input
+            value={numero}
+            onChange={(e) => setNumero(e.target.value)}
+            inputMode="numeric"
+            autoComplete="off"
+            autoFocus
+            required
+            style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }}
+          />
+          <span className="aide">
+            {propre.length} chiffre(s) saisi(s) ; un numéro de carte en compte 14. Le point de vente et la commande ne
+            changent pas, et l’ancien numéro reste dans l’historique.
+          </span>
+        </label>
+        {propre !== decodeur.numero && propre !== '' && !/^\d{14}$/.test(propre) && (
+          <p className="alerte ambre" role="status">
+            Ce numéro ne fait pas 14 chiffres. Vérifiez-le avant d’enregistrer.
+          </p>
+        )}
+        {decodeur.parametre_le && (
+          <p className="alerte ambre">
+            Ce décodeur est classé « déjà paramétré » avec l’ancien numéro. Après correction, il revient dans la liste
+            « À paramétrer » pour que le bon numéro soit exporté.
+          </p>
+        )}
+        {erreur && (
+          <p className="alerte" role="alert">
+            {erreur}
+          </p>
+        )}
+        <div className="modale-actions">
+          <button type="button" className="bouton discret" disabled={envoi} onClick={props.onFermer}>
+            Annuler
+          </button>
+          <button className="bouton principal" disabled={envoi || propre === decodeur.numero || propre === ''}>
+            {envoi ? 'Enregistrement…' : 'Enregistrer le numéro'}
+          </button>
+        </div>
+      </form>
+    </Modale>
   )
 }
