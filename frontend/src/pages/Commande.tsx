@@ -228,40 +228,60 @@ function Preparation(props: {
 
   // Planche d'étiquettes : une photo, tous les codes-barres lus d'un coup, puis contrôle avant l'ajout.
   const photo = useRef<HTMLInputElement>(null)
-  const [lecture, setLecture] = useState(false)
+  const [lecture, setLecture] = useState('')
+  const [avisPhotos, setAvisPhotos] = useState('')
   const [planche, setPlanche] = useState<{ numero: string; coche: boolean; aVerifier: boolean }[] | null>(null)
   const [ajout, setAjout] = useState('')
 
-  async function photographier(fichier: File | undefined) {
-    if (!fichier) return
+  async function lireUnePhoto(fichier: File) {
+    // D'abord les codes-barres (planche d'étiquettes) ; s'il n'y en a pas, les numéros écrits en clair
+    // (photo d'un SMS, liste sur papier), lus par le serveur.
+    const codes = (await lirePhoto(fichier).catch(() => [])).map((numero) => ({ numero, aVerifier: false }))
+    if (codes.length > 0) return codes
+    const corps = new FormData()
+    corps.append('fichier', await reduirePhoto(fichier), 'photo.jpg')
+    const ecrits = await api<{ numero: string; a_verifier: boolean }[]>('/api/commandes/lecture-photo', { method: 'POST', body: corps })
+    return ecrits.map((n) => ({ numero: n.numero, aVerifier: n.a_verifier }))
+  }
+
+  /** Lit une ou plusieurs photos et réunit leurs numéros dans une seule liste à contrôler. */
+  async function photographier(fichiers: FileList | null) {
+    const photos = [...(fichiers ?? [])]
+    if (photos.length === 0) return
     setRetour(null)
-    setLecture(true)
     setCamera(false)
-    try {
-      // D'abord les codes-barres (planche d'étiquettes) ; s'il n'y en a pas, les numéros écrits en clair
-      // (photo d'un SMS, liste sur papier), lus par le serveur.
-      let lus = (await lirePhoto(fichier).catch(() => [])).map((numero) => ({ numero, aVerifier: false }))
-      if (lus.length === 0) {
-        const corps = new FormData()
-        corps.append('fichier', await reduirePhoto(fichier), 'photo.jpg')
-        const ecrits = await api<{ numero: string; a_verifier: boolean }[]>('/api/commandes/lecture-photo', { method: 'POST', body: corps })
-        lus = ecrits.map((n) => ({ numero: n.numero, aVerifier: n.a_verifier }))
+    const deja = new Set((commande.decodeurs ?? []).flatMap((d) => [d.numero, d.numero_carte]))
+    // Les numéros déjà dans la liste ouverte sont gardés : on peut ajouter des photos à la suite.
+    const liste = [...(planche ?? [])]
+    const connus = new Set(liste.map((l) => l.numero))
+    const sansNumero: number[] = []
+    const erreurs: string[] = []
+    for (const [i, fichier] of photos.entries()) {
+      setLecture(photos.length > 1 ? `Lecture de la photo ${i + 1} / ${photos.length}…` : 'Lecture de la photo…')
+      try {
+        const lus = await lireUnePhoto(fichier)
+        if (lus.length === 0) sansNumero.push(i + 1)
+        for (const l of lus) {
+          if (connus.has(l.numero)) continue
+          connus.add(l.numero)
+          liste.push({ ...l, coche: !deja.has(l.numero) })
+        }
+      } catch (e) {
+        erreurs.push(`photo ${i + 1} : ${messageErreur(e)}`)
       }
-      if (lus.length === 0) {
-        setRetour({
-          ok: false,
-          texte: 'Aucun numéro lu sur cette photo. Rapprochez-vous, évitez les reflets et reprenez la photo.',
-        })
-      } else {
-        const deja = new Set((commande.decodeurs ?? []).flatMap((d) => [d.numero, d.numero_carte]))
-        setPlanche(lus.map((l) => ({ ...l, coche: !deja.has(l.numero) })))
-      }
-    } catch (e) {
-      setRetour({ ok: false, texte: messageErreur(e) })
-    } finally {
-      setLecture(false)
-      if (photo.current) photo.current.value = ''
     }
+    setLecture('')
+    if (photo.current) photo.current.value = ''
+    if (liste.length > 0) setPlanche(liste)
+    const remarques = [
+      sansNumero.length > 0 &&
+        (photos.length === 1
+          ? 'Aucun numéro lu sur cette photo. Rapprochez-vous, évitez les reflets et reprenez la photo.'
+          : `Aucun numéro lu sur la ou les photos n° ${sansNumero.join(', ')} : reprenez-les.`),
+      ...erreurs,
+    ].filter(Boolean)
+    setAvisPhotos(remarques.join(' '))
+    if (liste.length === 0 && remarques.length > 0) setRetour({ ok: false, texte: remarques.join(' ') })
   }
 
   async function ajouterPlanche() {
@@ -275,7 +295,7 @@ function Preparation(props: {
         onChange(await api<CommandeType>(`/api/commandes/${commande.id}/scans`, { method: 'POST', body: { numero } }))
         ajoutes += 1
       } catch (e) {
-        const motif = messageErreur(e).replace(numero, 'ce décodeur')
+        const motif = messageErreur(e).replace(numero, '').replace(/\s+/g, ' ')
         refus.set(motif, [...(refus.get(motif) ?? []), numero])
       }
     }
@@ -350,15 +370,16 @@ function Preparation(props: {
             ref={photo}
             type="file"
             accept="image/*"
+            multiple
             hidden
-            onChange={(e) => photographier(e.target.files?.[0])}
+            onChange={(e) => photographier(e.target.files)}
           />
-          <button type="button" className="bouton discret large" disabled={lecture} onClick={() => photo.current?.click()}>
-            {lecture ? 'Lecture de la photo…' : 'Lire les numéros sur une photo'}
+          <button type="button" className="bouton discret large" disabled={!!lecture} onClick={() => photo.current?.click()}>
+            {lecture || 'Lire les numéros sur des photos'}
           </button>
           <p className="muet petit-texte">
-            Une photo d’une feuille de codes-barres, ou d’une liste de numéros (SMS, papier) : tous les numéros
-            sont lus d’un coup, vous les contrôlez avant de les ajouter.
+            Feuilles de codes-barres ou listes de numéros (SMS, papier). Choisissez plusieurs photos à la fois :
+            tous leurs numéros sont réunis dans une seule liste, que vous contrôlez avant de tout ajouter d’un coup.
           </p>
           {cameraDisponible() ? (
             <button type="button" className="bouton discret large" onClick={() => setCamera(!camera)}>
@@ -374,12 +395,17 @@ function Preparation(props: {
       )}
 
       {planche && (
-        <Modale titre="Numéros lus sur la photo" onFermer={() => (ajout ? undefined : setPlanche(null))}>
+        <Modale titre="Numéros lus sur les photos" onFermer={() => (ajout || lecture ? undefined : setPlanche(null))}>
           <p>
-            <strong>{planche.length} numéro(s) lu(s).</strong> Comparez-les à la photo : corrigez un chiffre mal lu
+            <strong>{planche.length} numéro(s) lu(s).</strong> Comparez-les aux photos : corrigez un chiffre mal lu
             directement dans la case, décochez ce qui ne doit pas être ajouté. S’il en manque, ajoutez-les ensuite à
             la main.
           </p>
+          {avisPhotos && (
+            <p className="alerte ambre" role="alert">
+              {avisPhotos}
+            </p>
+          )}
           {planche.some((l) => l.aVerifier) && (
             <p className="alerte ambre">Les numéros marqués « à vérifier » ont été lus avec un doute.</p>
           )}
@@ -412,10 +438,13 @@ function Preparation(props: {
             </p>
           )}
           <div className="modale-actions">
-            <button className="bouton discret" disabled={!!ajout} onClick={() => setPlanche(null)}>
+            <button className="bouton discret" disabled={!!ajout || !!lecture} onClick={() => setPlanche(null)}>
               Annuler
             </button>
-            <button className="bouton principal" disabled={!!ajout || coches === 0 || coches > reste} onClick={ajouterPlanche}>
+            <button className="bouton discret" disabled={!!ajout || !!lecture} onClick={() => photo.current?.click()}>
+              {lecture || 'Ajouter d’autres photos'}
+            </button>
+            <button className="bouton principal" disabled={!!ajout || !!lecture || coches === 0 || coches > reste} onClick={ajouterPlanche}>
               {ajout ? `Ajout ${ajout}…` : `Ajouter ${coches} décodeur(s)`}
             </button>
           </div>
