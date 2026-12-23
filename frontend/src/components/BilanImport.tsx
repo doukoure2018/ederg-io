@@ -60,7 +60,7 @@ export default function BilanImport({ lignes, mouvements, recrutements, recrutem
       )}
       {operations && Object.keys(operations).length > 0 && (
         <div className="tableau-defilant">
-          <table className="tableau">
+          <table className="tableau en-grille">
             <thead>
               <tr>
                 <th>Opérations du rapport</th>

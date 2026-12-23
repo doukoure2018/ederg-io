@@ -43,6 +43,8 @@ export interface PointDeVente {
   nom: string
   localite: string | null
   actif: boolean
+  /** Point de vente VAD : ses recrutements ont leur colonne dans le suivi mensuel. */
+  vad: boolean
   /** Tout ce que le point de vente détient : décodeurs numérotés + reste du stock de départ. */
   stock: number
   vendus: number
@@ -442,4 +444,33 @@ export interface Performances {
   echanges: number
   points_de_vente: (ActivitePdv & { localite: string | null; stock: number | null })[]
   par_jour: (ActivitePdv & { jour: string })[]
+}
+
+/** Les sept colonnes du suivi mensuel, dans l'ordre du tableau. */
+export const COLONNES_MENSUEL = [
+  { cle: 'echanges', court: 'Éch. déc.', libelle: 'Échanges de décodeur', aide: 'PAYECH' },
+  { cle: 'recrut_sat', court: 'Recrut. sat', libelle: 'Recrutements satellite', aide: 'CREAT, groupe KU' },
+  { cle: 'reabo_sat', court: 'Réabo. sat', libelle: 'Réabonnements satellite', aide: 'REAAP + REAAV, groupe KU' },
+  { cle: 'recrut_tnt', court: 'Recrut. TNT', libelle: 'Recrutements TNT', aide: 'CREAT, tableau TNT' },
+  { cle: 'reabo_tnt', court: 'Réabo. TNT', libelle: 'Réabonnements TNT', aide: 'REAAP + REAAV, tableau TNT' },
+  { cle: 'recrut_vad', court: 'Recrut. VAD', libelle: 'Recrutements VAD', aide: 'CREAT satellite des points de vente VAD' },
+  { cle: 'recrut_vad_tnt', court: 'Recrut. VAD TNT', libelle: 'Recrutements VAD en TNT', aide: 'CREAT TNT des points de vente VAD' },
+] as const
+
+export type CleMensuel = (typeof COLONNES_MENSUEL)[number]['cle']
+export type ChiffresMensuels = Record<CleMensuel, number | null>
+
+export interface SuiviMensuel {
+  mois: string
+  /** `chiffres` vaut null quand aucun rapport n'est importé pour ce jour. */
+  jours: { jour: string; chiffres: ChiffresMensuels | null; import_id: number | null }[]
+  jours_importes: number
+  objectifs: ChiffresMensuels
+  objectifs_definis: boolean
+  objectifs_par: string | null
+  objectifs_le: string | null
+  realise: ChiffresMensuels
+  reste: ChiffresMensuels
+  pourcentage: Partial<Record<CleMensuel, number>>
+  points_de_vente_vad: string[]
 }

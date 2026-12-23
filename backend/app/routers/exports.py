@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta
 from fastapi import APIRouter
 from fastapi.responses import Response
 from openpyxl import Workbook
-from openpyxl.styles import Font
+from openpyxl.styles import Alignment, Font, PatternFill
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import aliased
 
@@ -15,6 +15,7 @@ from app.deps import Db, Gestionnaire
 from app.fichiers import sans_accents
 from app.models import Decodeur, Entrepot, EtatDecodeur, ImportRapport, PointDeVente, Recrutement
 from app.routers.decodeurs import requete_decodeurs
+from app.routers.mensuel import COLONNES, premier_du_mois, rapport_mensuel
 from app.routers.tableau import activite_par_pdv
 from app.stock_pdv import StockPdv, stocks_pdv
 
@@ -184,4 +185,51 @@ def activite(db: Db, _: Gestionnaire, debut: date | None = None, fin: date | Non
              a.modifications, a.prestations, a.echanges, a.montant_ttc]
             for a in activite_par_pdv(db, debut, fin)
         ],
+    )
+
+
+ENTETES_MENSUEL = ["ech dec", "recrut sat", "reabo sat", "recrut tnt", "reabo tnt", "recrut vad", "recrut vad tnt"]
+
+
+@router.get("/suivi-mensuel")
+def suivi_mensuel(mois: str, db: Db, _: Gestionnaire) -> Response:
+    """Le tableau mensuel tel qu'il est tenu à la main : objectif, une ligne par jour, réalisé, reste, pourcentage."""
+    rapport = rapport_mensuel(db, premier_du_mois(mois))
+    valeurs = lambda chiffres: [getattr(chiffres, c) for c in COLONNES]  # noqa: E731
+    classeur = Workbook()
+    feuille = classeur.active
+    feuille.title = f"Suivi {mois}"
+    feuille.append(["DÉSIGNATION", *ENTETES_MENSUEL])
+    feuille.append(["OBJECTIF", *valeurs(rapport.objectifs)])
+    for jour in rapport.jours:
+        libelle = f"LE {jour.jour.strftime('%d %m %Y')}"
+        feuille.append([libelle, *valeurs(jour.chiffres)] if jour.chiffres else [libelle, "rapport non importé"])
+    feuille.append([])
+    feuille.append(["RÉALISÉ", *valeurs(rapport.realise)])
+    feuille.append(["RESTE À RÉALISER", *valeurs(rapport.reste)])
+    feuille.append(["% DE L'OBJECTIF", *(f"{rapport.pourcentage[c]} %" if c in rapport.pourcentage else None for c in COLONNES)])
+
+    gras = Font(bold=True)
+    for cellule in feuille[1]:
+        cellule.font = gras
+        cellule.fill = PatternFill("solid", fgColor="E2EFDA")
+        cellule.alignment = Alignment(wrap_text=True, vertical="center")
+    for cellule in feuille[2]:
+        cellule.font = gras
+        cellule.fill = PatternFill("solid", fgColor="BDD7EE")
+    for decalage, couleur in ((2, "FFF2CC"), (1, None), (0, None)):
+        for cellule in feuille[feuille.max_row - decalage]:
+            cellule.font = gras
+            if couleur:
+                cellule.fill = PatternFill("solid", fgColor=couleur)
+    feuille.freeze_panes = "B3"
+    feuille.column_dimensions["A"].width = 22
+    for lettre in "BCDEFGH":
+        feuille.column_dimensions[lettre].width = 13
+    tampon = io.BytesIO()
+    classeur.save(tampon)
+    return Response(
+        tampon.getvalue(),
+        media_type=XLSX,
+        headers={"Content-Disposition": f'attachment; filename="suivi_mensuel_{mois}.xlsx"'},
     )

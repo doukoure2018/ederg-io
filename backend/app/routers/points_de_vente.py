@@ -38,6 +38,7 @@ def _lu(pdv: PointDeVente, stocks: dict[int, StockPdv]) -> PdvLu:
         nom=pdv.nom,
         localite=pdv.localite,
         actif=pdv.actif,
+        vad=pdv.vad,
         stock=stock.stock,
         vendus=stock.vendus,
         sans_numero=stock.sans_numero,
@@ -102,6 +103,8 @@ def modifier(pdv_id: int, donnees: PdvModification, db: Db, acteur: Gestionnaire
                 "Ce point de vente détient encore des décodeurs : il ne peut pas être désactivé.",
             )
         pdv.actif = champs["actif"]
+    if champs.get("vad") is not None:
+        pdv.vad = champs["vad"]
     if champs.get("stock_depart") is not None and champs["stock_depart"] != pdv.stock_depart:
         pdv.stock_depart = champs["stock_depart"]
         pdv.stock_depart_le = pdv.stock_depart_le or date.today()

@@ -2037,3 +2037,167 @@ circle.serie-4 { stroke: var(--serie-4); }
     width: 100%;
   }
 }
+
+/* Suivi mensuel */
+
+.actions-titre {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.choix-mois input[type='month'] {
+  width: auto;
+  min-width: 11rem;
+}
+
+.choix-mois .bouton {
+  min-width: 2.5rem;
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.objectifs-mois {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.objectifs-mois section {
+  padding: 1rem 1.1rem;
+  background: var(--surface);
+  border: 1px solid var(--trait);
+  border-radius: 10px;
+}
+
+.objectifs-mois h2 {
+  margin: 0 0 0.35rem;
+  font-size: 0.925rem;
+  font-weight: 600;
+  color: var(--encre-douce);
+}
+
+.objectif-chiffre {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  margin: 0 0 0.5rem;
+}
+
+.objectif-chiffre strong {
+  font-size: 1.75rem;
+  line-height: 1.1;
+}
+
+.jauge {
+  height: 0.6rem;
+  margin-bottom: 0.5rem;
+  background: var(--gris-fond);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.jauge i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+}
+
+.jauge.atteinte i {
+  background: var(--vert);
+}
+
+.suivi-mensuel .ligne-objectif th,
+.suivi-mensuel .ligne-objectif td {
+  background: var(--surface);
+  border-bottom: 2px solid var(--trait);
+  font-weight: 700;
+  color: var(--encre);
+}
+
+.suivi-mensuel tbody td {
+  padding-top: 0.45rem;
+  padding-bottom: 0.45rem;
+}
+
+.suivi-mensuel .ligne-realise td {
+  background: var(--ambre-fond);
+}
+
+.grille-objectifs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0 1rem;
+}
+
+.tableau.suivi-mensuel thead .ligne-objectif th,
+.tableau.suivi-mensuel thead .ligne-objectif td {
+  border-bottom: 2px solid var(--trait);
+  padding-top: 0.7rem;
+  padding-bottom: 0.7rem;
+  text-transform: none;
+  font-size: 1rem;
+}
+
+/* Tableaux de chiffres : sur téléphone ils restent de vrais tableaux qui défilent, pas des fiches. */
+@media (max-width: 900px) {
+  .tableau.en-grille {
+    display: table;
+    min-width: 100%;
+  }
+
+  .tableau.en-grille thead {
+    display: table-header-group;
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+
+  .tableau.en-grille tbody {
+    display: table-row-group;
+  }
+
+  .tableau.en-grille tfoot {
+    display: table-footer-group;
+  }
+
+  .tableau.en-grille tr {
+    display: table-row;
+    padding: 0;
+    border-bottom: none;
+  }
+
+  .tableau.en-grille th,
+  .tableau.en-grille td {
+    display: table-cell;
+    padding: 0.45rem 0.55rem;
+    border-bottom: 1px solid var(--trait);
+    white-space: nowrap;
+  }
+
+  .tableau.en-grille td[data-libelle]::before {
+    content: none;
+  }
+
+  /* La première colonne reste visible quand on fait défiler les chiffres. */
+  .tableau.en-grille th:first-child,
+  .tableau.en-grille td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface);
+  }
+
+  .tableau.en-grille .ligne-realise td:first-child {
+    background: var(--ambre-fond);
+  }
+
+  /* En fiches, la ligne de total n'a plus de colonnes : les totaux sont déjà dans les tuiles. */
+  .tableau.activite-pdv tfoot {
+    display: none;
+  }
+}

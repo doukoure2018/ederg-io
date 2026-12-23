@@ -211,6 +211,7 @@ function FormulairePdv(props: { pdv?: PointDeVente; onFermer: () => void; onEnre
   const [nom, setNom] = useState(pdv?.nom ?? '')
   const [localite, setLocalite] = useState(pdv?.localite ?? '')
   const [actif, setActif] = useState(pdv?.actif ?? true)
+  const [vad, setVad] = useState(pdv?.vad ?? false)
   const [depart, setDepart] = useState(String(pdv?.stock_depart ?? 0))
   const [erreur, setErreur] = useState('')
   const [envoi, setEnvoi] = useState(false)
@@ -221,7 +222,7 @@ function FormulairePdv(props: { pdv?: PointDeVente; onFermer: () => void; onEnre
     setEnvoi(true)
     const corps = { numero: numero.trim() || null, nom, localite: localite || null }
     try {
-      if (pdv) await api(`/api/points-de-vente/${pdv.id}`, { method: 'PATCH', body: { ...corps, actif, stock_depart: Number(depart) } })
+      if (pdv) await api(`/api/points-de-vente/${pdv.id}`, { method: 'PATCH', body: { ...corps, actif, vad, stock_depart: Number(depart) } })
       else await api('/api/points-de-vente', { method: 'POST', body: corps })
       props.onEnregistre()
     } catch (err) {
@@ -263,6 +264,12 @@ function FormulairePdv(props: { pdv?: PointDeVente; onFermer: () => void; onEnre
                 ? `Situation du ${jour(pdv.stock_depart_le)}. Il en reste ${pdv.sans_numero} après les ventes du rapport.`
                 : 'Ce que le point de vente détenait avant la mise en service. Laissez 0 s’il n’avait rien.'}
             </span>
+          </label>
+        )}
+        {pdv && (
+          <label className="case">
+            <input type="checkbox" checked={vad} onChange={(e) => setVad(e.target.checked)} />
+            Point de vente VAD (compté dans la colonne « Recrut. VAD » du suivi mensuel)
           </label>
         )}
         {pdv && (

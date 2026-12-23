@@ -24,7 +24,7 @@ export default function ActiviteParPdv({ lignes, parJour = false, avecStock = fa
     lignes.reduce((somme, l) => somme + l[cle], 0)
   return (
     <div className="tableau-defilant">
-      <table className="tableau">
+      <table className="tableau activite-pdv">
         <thead>
           <tr>
             {parJour ? <th>Date</th> : <th>Rang</th>}

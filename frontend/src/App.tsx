@@ -14,6 +14,7 @@ import MotDePasse from './pages/MotDePasse'
 import PointDeVente from './pages/PointDeVente'
 import Decodeurs from './pages/Decodeurs'
 import Performances from './pages/Performances'
+import SuiviMensuel from './pages/SuiviMensuel'
 import PointsDeVente from './pages/PointsDeVente'
 import Rapport from './pages/Rapport'
 import Rapports from './pages/Rapports'
@@ -47,6 +48,7 @@ export default function App() {
             <Route path="points-de-vente/:id" element={<PointDeVente />} />
             <Route path="decodeurs" element={<Decodeurs />} />
             <Route path="performances" element={<Performances />} />
+            <Route path="suivi-mensuel" element={<SuiviMensuel />} />
             <Route path="rapports" element={<Rapports />} />
             <Route path="rapports/:id" element={<Rapport />} />
             <Route path="ecarts" element={<Ecarts />} />

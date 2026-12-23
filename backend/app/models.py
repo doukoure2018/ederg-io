@@ -110,11 +110,31 @@ class PointDeVente(Base):
     nom: Mapped[str] = mapped_column(String(150))
     localite: Mapped[str | None] = mapped_column(String(80))
     actif: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Point de vente « VAD » : ses recrutements ont leur propre colonne et leur propre objectif dans le suivi mensuel.
+    vad: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # Décodeurs que le point de vente détenait déjà à la date de la situation, connus en quantité
     # seulement (pas de numéros). Les ventes de cartes inconnues du système les consomment.
     stock_depart: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     stock_depart_le: Mapped[date | None] = mapped_column(Date)
     cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
+    modifie_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant, onupdate=maintenant)
+
+
+class ObjectifMensuel(Base):
+    """Objectifs du mois, définis par le responsable logistique. Une ligne par mois ; une colonne vide = pas d'objectif."""
+
+    __tablename__ = "objectifs_mensuels"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    mois: Mapped[date] = mapped_column(Date, unique=True)  # toujours le 1er du mois
+    echanges: Mapped[int | None] = mapped_column(Integer)
+    recrut_sat: Mapped[int | None] = mapped_column(Integer)
+    reabo_sat: Mapped[int | None] = mapped_column(Integer)
+    recrut_tnt: Mapped[int | None] = mapped_column(Integer)
+    reabo_tnt: Mapped[int | None] = mapped_column(Integer)
+    recrut_vad: Mapped[int | None] = mapped_column(Integer)
+    recrut_vad_tnt: Mapped[int | None] = mapped_column(Integer)
+    defini_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
     modifie_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant, onupdate=maintenant)
 
 

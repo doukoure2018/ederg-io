@@ -166,6 +166,7 @@ class PdvLu(BaseModel):
     nom: str
     localite: str | None
     actif: bool
+    vad: bool = False
     stock: int  # tout ce que le point de vente détient : décodeurs numérotés + reste du stock de départ
     vendus: int
     sans_numero: int = 0  # dans `stock`, la part qui vient du stock de départ
@@ -184,6 +185,7 @@ class PdvModification(BaseModel):
     nom: NomLieu | None = None
     localite: Localite = None
     actif: bool | None = None
+    vad: bool | None = None
     # Corrige à la main le stock de départ ; la situation est alors datée d'aujourd'hui si elle ne l'était pas.
     stock_depart: int | None = Field(default=None, ge=0, le=100_000)
 
@@ -576,3 +578,42 @@ class Performances(BaseModel):
 
 class CorrectionNumero(BaseModel):
     numero: str = Field(min_length=1, max_length=40)
+
+
+# --- Suivi mensuel ---------------------------------------------------------------------
+
+Objectif = Annotated[int | None, Field(ge=0, le=10_000_000)]
+
+
+class ChiffresMensuels(BaseModel):
+    """Les sept colonnes du suivi mensuel. Dans un objectif, None = pas d'objectif pour cette colonne."""
+
+    echanges: Objectif = None  # PAYECH
+    recrut_sat: Objectif = None  # CREAT, groupe KU, tous points de vente
+    reabo_sat: Objectif = None  # REAAP + REAAV, groupe KU
+    recrut_tnt: Objectif = None
+    reabo_tnt: Objectif = None
+    recrut_vad: Objectif = None  # CREAT satellite des points de vente VAD
+    recrut_vad_tnt: Objectif = None  # CREAT TNT des points de vente VAD
+
+
+class JourMensuel(BaseModel):
+    jour: date
+    # None : aucun rapport importé pour ce jour.
+    chiffres: ChiffresMensuels | None
+    import_id: int | None = None
+
+
+class RapportMensuel(BaseModel):
+    mois: date
+    jours: list[JourMensuel]
+    jours_importes: int
+    objectifs: ChiffresMensuels
+    objectifs_definis: bool
+    objectifs_par: str | None = None
+    objectifs_le: datetime | None = None
+    realise: ChiffresMensuels
+    # Pour chaque colonne qui a un objectif : ce qui reste et le pourcentage atteint.
+    reste: ChiffresMensuels
+    pourcentage: dict[str, int]
+    points_de_vente_vad: list[str]
