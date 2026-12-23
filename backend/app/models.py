@@ -270,6 +270,8 @@ class Recrutement(Base):
     # Vrai si la carte est inconnue du système mais que le point de vente avait encore du stock de départ :
     # la vente est imputée à ce stock, ce n'est pas un écart.
     sur_stock_depart: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Vente datée d'avant le comptage du stock de départ du point de vente : déjà déduite de ce stock.
+    avant_stock_depart: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # Recrutement du tableau TNT : compté à part, sans effet sur le stock de départ et sans écart.
     tnt: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     ecart: Mapped[str | None] = mapped_column(String(30), index=True)

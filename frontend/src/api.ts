@@ -119,6 +119,8 @@ export interface ImportRapport {
   nb_recrutements: number
   nb_rapproches: number
   nb_sur_stock_depart: number
+  nb_avant_stock_depart: number
+  reabonnements: Reabonnements
   nb_recrutements_tnt: number
   nb_ecarts: number
   mouvements: Record<string, number> | null
@@ -138,6 +140,8 @@ export interface ImportBilan {
   recrutements: number
   rapproches: number
   sur_stock_depart: number
+  avant_stock_depart: number
+  reabonnements: Reabonnements
   recrutements_tnt: number
   ecarts: Record<string, number>
   pdvs_inconnus: { numero: string; nom: string | null; lignes: number; recrutements: number }[]
@@ -159,6 +163,7 @@ export interface Recrutement {
   detenteur: string | null
   ecart: string | null
   sur_stock_depart: boolean
+  avant_stock_depart: boolean
   tnt: boolean
   traite_le: string | null
   traite_par: string | null
@@ -397,6 +402,9 @@ export interface StockDepartBilan {
   modifies: { numero: string; nom: string; avant: number; apres: number }[]
   anomalies: { ligne: number; numero: string | null; nom: string | null; motif: string }[]
 }
+
+/** Réabonnements comptés en opérations, satellite et TNT à part. */
+export type Reabonnements = Partial<Record<'satellite' | 'tnt', { echeance: number; avance: number; total: number }>>
 
 export interface ActivitePdv {
   numdist: string

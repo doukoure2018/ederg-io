@@ -1,4 +1,4 @@
-import { formatNombre, LIBELLE_ECART, LIBELLE_MOUVEMENT_CANAL } from '../api'
+import { formatNombre, LIBELLE_ECART, LIBELLE_MOUVEMENT_CANAL, type Reabonnements } from '../api'
 
 interface Props {
   lignes: number
@@ -7,11 +7,13 @@ interface Props {
   recrutementsTnt: number
   rapproches: number
   surStockDepart: number
+  avantStockDepart: number
+  reabonnements?: Reabonnements
   ecarts: number
 }
 
 /** Les chiffres d'un rapport : utilisé pour l'aperçu avant import comme pour le détail après. */
-export default function BilanImport({ lignes, mouvements, recrutements, recrutementsTnt, rapproches, surStockDepart, ecarts }: Props) {
+export default function BilanImport({ lignes, mouvements, recrutements, recrutementsTnt, rapproches, surStockDepart, avantStockDepart, reabonnements, ecarts }: Props) {
   return (
     <>
       <dl className="chiffres">
@@ -33,8 +35,13 @@ export default function BilanImport({ lignes, mouvements, recrutements, recrutem
           <dt>Ventes expliquées</dt>
           <dd>{formatNombre.format(rapproches)}</dd>
           <small className="muet">
-            {formatNombre.format(surStockDepart)} sur le stock de départ, {formatNombre.format(rapproches - surStockDepart)} par
-            numéro de décodeur
+            {[
+              avantStockDepart > 0 && `${formatNombre.format(avantStockDepart)} d’avant le stock de départ`,
+              `${formatNombre.format(surStockDepart)} sur le stock de départ`,
+              `${formatNombre.format(rapproches - surStockDepart - avantStockDepart)} par numéro de décodeur`,
+            ]
+              .filter(Boolean)
+              .join(', ')}
           </small>
         </div>
         <div>
@@ -43,21 +50,59 @@ export default function BilanImport({ lignes, mouvements, recrutements, recrutem
           <small className="muet">ventes à vérifier</small>
         </div>
       </dl>
-      {mouvements && (
-        <p className="muet petit-texte" style={{ marginBottom: '0.35rem' }}>
-          Lignes du rapport par type d’opération. Canal+ écrit plusieurs lignes pour un même abonné : ces nombres
-          comptent des lignes, pas des abonnés.
+      {avantStockDepart > 0 && (
+        <p className="alerte ambre" role="status">
+          {formatNombre.format(avantStockDepart)} vente(s) de ce rapport datent d’avant le comptage du stock de départ
+          des points de vente. Ces décodeurs n’étaient déjà plus dans le stock compté : rien n’est déduit et ce ne
+          sont pas des écarts.
         </p>
       )}
+      {reabonnements?.satellite && reabonnements.tnt && (
+        <div className="tableau-defilant">
+          <table className="tableau">
+            <thead>
+              <tr>
+                <th>Réabonnements</th>
+                <th className="nombre">À échéance (REAAP)</th>
+                <th className="nombre">D’avance (REAAV)</th>
+                <th className="nombre">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(['satellite', 'tnt'] as const).map((cle) => (
+                <tr key={cle}>
+                  <td data-libelle="Réabonnements">{cle === 'satellite' ? 'Satellite (groupe KU)' : 'TNT'}</td>
+                  <td data-libelle="À échéance (REAAP)" className="nombre">
+                    {formatNombre.format(reabonnements[cle]!.echeance)}
+                  </td>
+                  <td data-libelle="D’avance (REAAV)" className="nombre">
+                    {formatNombre.format(reabonnements[cle]!.avance)}
+                  </td>
+                  <td data-libelle="Total" className="nombre">
+                    <strong>{formatNombre.format(reabonnements[cle]!.total)}</strong>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {mouvements && (
-        <dl className="repartition">
-          {Object.entries(mouvements).map(([code, nombre]) => (
-            <div key={code}>
-              <dt>{LIBELLE_MOUVEMENT_CANAL[code] ?? code}</dt>
-              <dd>{formatNombre.format(nombre)}</dd>
-            </div>
-          ))}
-        </dl>
+        <details className="lignes-rapport">
+          <summary>Nombre de lignes du fichier par type d’opération</summary>
+          <p className="muet petit-texte">
+            Canal+ écrit plusieurs lignes pour une même opération (l’offre, la taxe, les options), satellite et TNT
+            confondus : ces nombres comptent des lignes, pas des réabonnements ni des abonnés.
+          </p>
+          <dl className="repartition">
+            {Object.entries(mouvements).map(([code, nombre]) => (
+              <div key={code}>
+                <dt>{(LIBELLE_MOUVEMENT_CANAL[code] ?? code).replace(' (lignes)', '')}</dt>
+                <dd>{formatNombre.format(nombre)}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
       )}
     </>
   )

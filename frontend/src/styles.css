@@ -1942,3 +1942,13 @@ circle.serie-4 { stroke: var(--serie-4); }
     justify-content: center;
   }
 }
+
+.lignes-rapport {
+  margin: 0.75rem 0;
+}
+
+.lignes-rapport summary {
+  cursor: pointer;
+  color: var(--encre-douce);
+  font-size: 0.925rem;
+}

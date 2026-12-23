@@ -105,10 +105,14 @@ def test_les_ventes_de_cartes_inconnues_consomment_le_stock_de_depart(client, h)
     pdv("111", "ALPHA DIST"), pdv("222", "BETA DIST"), pdv("333", "GAMMA DIST")
     importer(client, h, FICHIER, False)
 
-    # Avant la date de la situation : le stock de départ n'est pas touché, c'est un écart comme avant.
+    # Avant la date de la situation : ce décodeur n'était déjà plus dans le stock compté. Le stock de
+    # départ n'est pas touché et ce n'est pas un écart.
     avant = envoyer_rapport(client, h, "19/12/2026", ("111", "ALPHA DIST", "9001", "24410000000001"))
-    assert avant["ecarts"] == {"CARTE_INCONNUE": 1}
+    assert (avant["ecarts"], avant["avant_stock_depart"], avant["sur_stock_depart"], avant["rapproches"]) == ({}, 1, 0, 1)
     assert stocks(client, h)["111"]["stock"] == 2
+    detail = client.get(f"/api/rapports/{avant['import_id']}", headers=h).json()
+    assert (detail["nb_ecarts"], detail["nb_avant_stock_depart"]) == (0, 1)
+    assert client.get(f"/api/rapports/{avant['import_id']}/recrutements", headers=h).json()[0]["avant_stock_depart"] is True
 
     # ALPHA a 2 décodeurs de départ et en vend 3 : deux sont imputés au stock, le troisième est un écart.
     bilan = envoyer_rapport(

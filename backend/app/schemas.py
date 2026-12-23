@@ -310,6 +310,9 @@ class ImportBilan(BaseModel):
     rapproches: int
     # Parmi les ventes expliquées, celles imputées au stock de départ (les autres le sont par numéro).
     sur_stock_depart: int = 0
+    avant_stock_depart: int = 0
+    # Réabonnements en opérations : {"satellite": {"echeance", "avance", "total"}, "tnt": {...}}
+    reabonnements: dict[str, dict[str, int]] = {}
     ecarts: dict[str, int]
     pdvs_inconnus: list[PdvInconnu]
     remplace: ImportRemplace | None
@@ -326,6 +329,8 @@ class ImportLu(BaseModel):
     nb_recrutements_tnt: int = 0
     nb_rapproches: int
     nb_sur_stock_depart: int = 0
+    nb_avant_stock_depart: int = 0
+    reabonnements: dict[str, dict[str, int]] = {}
     nb_ecarts: int
     mouvements: dict[str, int] | None
     statut: str
@@ -348,6 +353,7 @@ class RecrutementLu(BaseModel):
     detenteur: str | None
     ecart: str | None
     sur_stock_depart: bool = False
+    avant_stock_depart: bool = False
     tnt: bool = False
     traite_le: datetime | None
     traite_par: str | None

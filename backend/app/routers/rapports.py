@@ -19,7 +19,7 @@ from app.models import (
     Utilisateur,
     maintenant,
 )
-from app.rapport import RapportLu, analyser
+from app.rapport import RapportLu, analyser, est_tnt
 from app.stock_pdv import ventes_sur_depart
 from app.schemas import (
     ImportBilan,
@@ -95,14 +95,18 @@ def _rapprocher(db: Session, import_: ImportRapport, rapport: RapportLu, acteur:
     for recrue in rapport.recrues:
         pdv = pdvs.get(recrue.numdist)
         decodeur = decodeurs.get(recrue.numcarte)
-        ecart, stock_modifie, sur_stock_depart = None, False, False
+        ecart, stock_modifie, sur_stock_depart, avant_stock_depart = None, False, False, False
         if decodeur is None and recrue.tnt:
             # Recrutement TNT : compté à part. Le stock de départ est fait de décodeurs satellite, il n'est
             # pas consommé ; et un terminal TNT jamais scanné n'est pas un écart.
             pass
         elif decodeur is None:
             jour = recrue.date_vente.date() if recrue.date_vente else import_.date_debut
-            if pdv and pdv.stock_depart_le and jour >= pdv.stock_depart_le and restants[pdv.id] > 0:
+            if pdv and pdv.stock_depart_le and jour < pdv.stock_depart_le:
+                # Vente d'avant le comptage du stock de départ : ce décodeur n'était déjà plus dans le
+                # stock compté. Rien à déduire, rien à vérifier.
+                avant_stock_depart = True
+            elif pdv and pdv.stock_depart_le and restants[pdv.id] > 0:
                 restants[pdv.id] -= 1
                 sur_stock_depart = True
             else:
@@ -142,6 +146,7 @@ def _rapprocher(db: Session, import_: ImportRapport, rapport: RapportLu, acteur:
                 decodeur_id=decodeur.id if decodeur else None,
                 stock_modifie=stock_modifie,
                 sur_stock_depart=sur_stock_depart,
+                avant_stock_depart=avant_stock_depart,
                 tnt=recrue.tnt,
                 ecart=ecart,
             )
@@ -275,6 +280,8 @@ async def importer(
         recrutements_tnt=import_.nb_recrutements_tnt,
         rapproches=import_.nb_rapproches,
         sur_stock_depart=sum(1 for r in recrutements if r.sur_stock_depart),
+        avant_stock_depart=sum(1 for r in recrutements if r.avant_stock_depart),
+        reabonnements=_reabonnements((l.tnt, l.cmouvmt, (l.numabo, l.date_mouvement)) for l in rapport.lignes),
         ecarts=dict(ecarts),
         pdvs_inconnus=_pdvs_inconnus(db, rapport),
         remplace=remplace,
@@ -294,15 +301,48 @@ async def importer(
     return bilan
 
 
-def _sur_depart(db: Session, import_id: int | None = None) -> dict[int, int]:
-    """Par import, le nombre de ventes imputées au stock de départ."""
-    requete = select(Recrutement.import_id, func.count()).where(Recrutement.sur_stock_depart).group_by(Recrutement.import_id)
+def _reabonnements(operations) -> dict[str, dict[str, int]]:
+    """Réabonnements comptés en opérations (un abonné à une heure donnée), satellite et TNT à part.
+
+    `operations` : des triplets (tnt, code mouvement, clé de l'opération), une fois par ligne du rapport.
+    """
+    vus: dict[tuple[bool, str], set] = {}
+    for tnt, code, cle in operations:
+        if code in ("REAAP", "REAAV"):
+            vus.setdefault((tnt, code), set()).add(cle)
+    resultat = {}
+    for nom, tnt in (("satellite", False), ("tnt", True)):
+        echeance, avance = vus.get((tnt, "REAAP"), set()), vus.get((tnt, "REAAV"), set())
+        resultat[nom] = {"echeance": len(echeance), "avance": len(avance), "total": len(echeance | avance)}
+    return resultat
+
+
+def _reabonnements_import(db: Session, import_id: int) -> dict[str, dict[str, int]]:
+    lignes = db.execute(
+        select(RapportLigne.groupe, RapportLigne.cmouvmt, RapportLigne.numabo, RapportLigne.date_mouvement)
+        .where(RapportLigne.import_id == import_id, RapportLigne.cmouvmt.in_(("REAAP", "REAAV")))
+        .distinct()
+    )
+    return _reabonnements((est_tnt(groupe), code, (numabo, quand)) for groupe, code, numabo, quand in lignes)
+
+
+def _sur_depart(db: Session, import_id: int | None = None) -> dict[int, tuple[int, int]]:
+    """Par import : (ventes imputées au stock de départ, ventes antérieures à ce stock)."""
+    requete = (
+        select(
+            Recrutement.import_id,
+            func.count().filter(Recrutement.sur_stock_depart),
+            func.count().filter(Recrutement.avant_stock_depart),
+        )
+        .where(Recrutement.sur_stock_depart | Recrutement.avant_stock_depart)
+        .group_by(Recrutement.import_id)
+    )
     if import_id is not None:
         requete = requete.where(Recrutement.import_id == import_id)
-    return dict(db.execute(requete).all())
+    return {i: (sur, avant) for i, sur, avant in db.execute(requete).all()}
 
 
-def _import_lu(import_: ImportRapport, auteur: str | None, sur_depart: int = 0) -> ImportLu:
+def _import_lu(import_: ImportRapport, auteur: str | None, sur_depart: tuple[int, int] = (0, 0)) -> ImportLu:
     return ImportLu(
         id=import_.id,
         date_debut=import_.date_debut,
@@ -313,7 +353,8 @@ def _import_lu(import_: ImportRapport, auteur: str | None, sur_depart: int = 0) 
         nb_recrutements=import_.nb_recrutements,
         nb_recrutements_tnt=import_.nb_recrutements_tnt,
         nb_rapproches=import_.nb_rapproches,
-        nb_sur_stock_depart=sur_depart,
+        nb_sur_stock_depart=sur_depart[0],
+        nb_avant_stock_depart=sur_depart[1],
         nb_ecarts=import_.nb_ecarts,
         mouvements=import_.mouvements,
         statut=import_.statut,
@@ -334,7 +375,7 @@ def lister(db: Db, _: Gestionnaire, tous: bool = False) -> list[ImportLu]:
     if not tous:
         requete = requete.where(ImportRapport.statut == "ACTIF")
     depart = _sur_depart(db)
-    return [_import_lu(i, auteur, depart.get(i.id, 0)) for i, auteur in db.execute(requete)]
+    return [_import_lu(i, auteur, depart.get(i.id, (0, 0))) for i, auteur in db.execute(requete)]
 
 
 def _trouver_import(db: Session, import_id: int, verrou: bool = False) -> ImportRapport:
@@ -348,7 +389,9 @@ def _trouver_import(db: Session, import_id: int, verrou: bool = False) -> Import
 def lire(import_id: int, db: Db, _: Gestionnaire) -> ImportLu:
     import_ = _trouver_import(db, import_id)
     auteur = db.scalar(select(Utilisateur.nom).where(Utilisateur.id == import_.importe_par_id))
-    return _import_lu(import_, auteur, _sur_depart(db, import_.id).get(import_.id, 0))
+    lu = _import_lu(import_, auteur, _sur_depart(db, import_.id).get(import_.id, (0, 0)))
+    lu.reabonnements = _reabonnements_import(db, import_.id)
+    return lu
 
 
 @router.post("/rapports/{import_id}/annuler")
@@ -393,6 +436,7 @@ def _recrutements(db: Session, *filtres) -> list[RecrutementLu]:
             detenteur=nom_detenteur,
             ecart=r.ecart,
             sur_stock_depart=r.sur_stock_depart,
+            avant_stock_depart=r.avant_stock_depart,
             tnt=r.tnt,
             traite_le=r.traite_le,
             traite_par=traite_par,

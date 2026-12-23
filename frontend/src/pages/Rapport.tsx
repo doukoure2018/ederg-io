@@ -107,6 +107,8 @@ export default function Rapport() {
             recrutementsTnt={rapport.nb_recrutements_tnt}
             rapproches={rapport.nb_rapproches}
             surStockDepart={rapport.nb_sur_stock_depart}
+            avantStockDepart={rapport.nb_avant_stock_depart}
+            reabonnements={rapport.reabonnements}
             ecarts={rapport.nb_ecarts}
           />
         </>

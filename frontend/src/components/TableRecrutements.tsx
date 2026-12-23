@@ -53,6 +53,8 @@ export default function TableRecrutements({ recrutements, avecRapport = false, o
               <td data-libelle="Résultat">
                 {r.sur_stock_depart ? (
                   <span className="pastille gris">Vendu sur le stock de départ</span>
+                ) : r.avant_stock_depart ? (
+                  <span className="pastille gris">Vendu avant le stock de départ</span>
                 ) : r.tnt && !r.ecart ? (
                   <span className="pastille gris">Recrutement TNT</span>
                 ) : (

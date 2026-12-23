@@ -227,7 +227,11 @@ def test_un_abonne_qui_reabonne_plusieurs_fois_compte_a_chaque_fois(client, logi
         ligne("100", "PDV CENT", "8002", "REAAV", "TNTDD", "EASYTV", "61310000000002", jour=HIER, heure="20:41"),
         ligne("100", "PDV CENT", "8002", "REAAV", "TNTDD", "EASYTV", "61310000000002", jour=HIER, heure="23:02"),
     ]
-    importer(client, logistique, rapport(ku, tnt, jour=HIER))
+    bilan = importer(client, logistique, rapport(ku, tnt, jour=HIER))
+    attendu = {"satellite": {"echeance": 1, "avance": 2, "total": 3}, "tnt": {"echeance": 0, "avance": 2, "total": 2}}
+    # L'aperçu et le détail du rapport donnent les mêmes nombres que les performances.
+    assert bilan["reabonnements"] == attendu
+    assert client.get(f"/api/rapports/{bilan['import_id']}", headers=logistique).json()["reabonnements"] == attendu
     p = client.get("/api/performances", headers=logistique).json()
     assert (p["reabonnements"], p["reabonnements_tnt"]) == (3, 2)
     assert (p["par_jour"][0]["reabonnements"], p["par_jour"][0]["reabonnements_tnt"]) == (3, 2)
