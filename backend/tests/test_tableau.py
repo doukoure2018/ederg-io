@@ -236,3 +236,29 @@ def test_un_abonne_qui_reabonne_plusieurs_fois_compte_a_chaque_fois(client, logi
     assert (p["reabonnements"], p["reabonnements_tnt"]) == (3, 2)
     assert (p["par_jour"][0]["reabonnements"], p["par_jour"][0]["reabonnements_tnt"]) == (3, 2)
     assert tableau(client, logistique)["activite"][0]["reabonnements"] == 5
+
+
+def test_modifications_prestations_et_echanges_sont_comptes(client, logistique):
+    client.post("/api/points-de-vente", headers=logistique, json={"numero": "100", "nom": "PDV CENT"})
+    ku = [
+        # Une modification écrite sur deux lignes, deux prestations à deux heures, un échange.
+        ligne("100", "PDV CENT", "7001", "MODART", "EVDD", "EVASION", "24410000009999", jour=HIER, heure="10:00"),
+        ligne("100", "PDV CENT", "7001", "MODART", "EVDD", "Tarif July      2026", "24410000009999", "3540", jour=HIER, heure="10:00"),
+        ligne("100", "PDV CENT", "7002", "PREST", "DEPL", "Deplacement", "24410000008888", jour=HIER, heure="11:00"),
+        ligne("100", "PDV CENT", "7002", "PREST", "DEPL", "Deplacement", "24410000008888", jour=HIER, heure="12:00"),
+        ligne("100", "PDV CENT", "7003", "PAYECH", "ECH", "Echange", "24410000007777", jour=HIER, heure="13:00"),
+    ]
+    tnt = [ligne("100", "PDV CENT", "8002", "PREST", "DEPL", "Deplacement", "61310000000002", jour=HIER, heure="20:41")]
+    bilan = importer(client, logistique, rapport(ku, tnt, jour=HIER))
+    attendu = {
+        "MODART": {"satellite": 1, "tnt": 0},
+        "PAYECH": {"satellite": 1, "tnt": 0},
+        "PREST": {"satellite": 2, "tnt": 1},
+    }
+    assert bilan["operations"] == attendu
+    assert client.get(f"/api/rapports/{bilan['import_id']}", headers=logistique).json()["operations"] == attendu
+    p = client.get("/api/performances", headers=logistique).json()
+    assert (p["modifications"], p["prestations"], p["echanges"]) == (1, 3, 1)
+    # Un point de vente sans recrutement ni réabonnement apparaît quand même dans le détail par jour.
+    jour = p["par_jour"][0]
+    assert (jour["numdist"], jour["modifications"], jour["prestations"], jour["echanges"]) == ("100", 1, 3, 1)

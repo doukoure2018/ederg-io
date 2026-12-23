@@ -313,6 +313,8 @@ class ImportBilan(BaseModel):
     avant_stock_depart: int = 0
     # Réabonnements en opérations : {"satellite": {"echeance", "avance", "total"}, "tnt": {...}}
     reabonnements: dict[str, dict[str, int]] = {}
+    # Toutes les opérations du rapport : {"MODART": {"satellite": 3, "tnt": 0}, ...}
+    operations: dict[str, dict[str, int]] = {}
     ecarts: dict[str, int]
     pdvs_inconnus: list[PdvInconnu]
     remplace: ImportRemplace | None
@@ -331,6 +333,7 @@ class ImportLu(BaseModel):
     nb_sur_stock_depart: int = 0
     nb_avant_stock_depart: int = 0
     reabonnements: dict[str, dict[str, int]] = {}
+    operations: dict[str, dict[str, int]] = {}
     nb_ecarts: int
     mouvements: dict[str, int] | None
     statut: str
@@ -473,6 +476,10 @@ class ActivitePdv(BaseModel):
     recrutements_tnt: int = 0
     reabonnements: int
     reabonnements_tnt: int = 0
+    # Autres opérations du rapport, satellite et TNT confondus, en opérations.
+    modifications: int = 0  # MODART
+    prestations: int = 0  # PREST
+    echanges: int = 0  # PAYECH
     montant_ttc: float
 
 
@@ -525,6 +532,10 @@ class PerformancePdv(BaseModel):
     recrutements_tnt: int
     reabonnements: int
     reabonnements_tnt: int
+    # Autres opérations du rapport, satellite et TNT confondus, en opérations.
+    modifications: int = 0  # MODART
+    prestations: int = 0  # PREST
+    echanges: int = 0  # PAYECH
     # Ce que le point de vente détient aujourd'hui ; None s'il n'est pas dans la liste.
     stock: int | None
 
@@ -540,6 +551,10 @@ class PerformanceJour(BaseModel):
     recrutements_tnt: int
     reabonnements: int
     reabonnements_tnt: int
+    # Autres opérations du rapport, satellite et TNT confondus, en opérations.
+    modifications: int = 0  # MODART
+    prestations: int = 0  # PREST
+    echanges: int = 0  # PAYECH
 
 
 class Performances(BaseModel):
@@ -551,6 +566,10 @@ class Performances(BaseModel):
     recrutements_tnt: int
     reabonnements: int
     reabonnements_tnt: int
+    # Autres opérations du rapport, satellite et TNT confondus, en opérations.
+    modifications: int = 0  # MODART
+    prestations: int = 0  # PREST
+    echanges: int = 0  # PAYECH
     points_de_vente: list[PerformancePdv]
     par_jour: list[PerformanceJour]
 

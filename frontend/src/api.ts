@@ -121,6 +121,8 @@ export interface ImportRapport {
   nb_sur_stock_depart: number
   nb_avant_stock_depart: number
   reabonnements: Reabonnements
+  /** Toutes les opérations par code mouvement : { MODART: { satellite, tnt }, … } */
+  operations: Record<string, { satellite: number; tnt: number }>
   nb_recrutements_tnt: number
   nb_ecarts: number
   mouvements: Record<string, number> | null
@@ -142,6 +144,8 @@ export interface ImportBilan {
   sur_stock_depart: number
   avant_stock_depart: number
   reabonnements: Reabonnements
+  /** Toutes les opérations par code mouvement : { MODART: { satellite, tnt }, … } */
+  operations: Record<string, { satellite: number; tnt: number }>
   recrutements_tnt: number
   ecarts: Record<string, number>
   pdvs_inconnus: { numero: string; nom: string | null; lignes: number; recrutements: number }[]
@@ -194,12 +198,16 @@ export const EXPLICATION_ECART: Record<string, string> = {
 }
 
 export const LIBELLE_MOUVEMENT_CANAL: Record<string, string> = {
-  CREAT: 'Recrutements (lignes)',
+  CREAT: 'Recrutements',
   REAAP: 'Réabonnements à échéance',
   REAAV: 'Réabonnements d’avance',
-  MODART: 'Changements d’offre',
+  MODART: 'Modifications',
   PREST: 'Prestations',
+  PAYECH: 'Échanges',
 }
+
+/** L'ordre d'affichage des opérations ; un code inconnu vient à la suite. */
+export const ORDRE_MOUVEMENT_CANAL = ['CREAT', 'REAAP', 'REAAV', 'MODART', 'PREST', 'PAYECH']
 
 /** « 2026-12-21 » → « 21/12/2026 », sans décalage de fuseau. */
 export function jour(iso: string): string {
@@ -415,6 +423,10 @@ export interface ActivitePdv {
   recrutements_tnt: number
   reabonnements: number
   reabonnements_tnt: number
+  /** MODART, PREST et PAYECH, satellite et TNT confondus, en opérations. */
+  modifications: number
+  prestations: number
+  echanges: number
 }
 
 export interface Performances {
@@ -425,6 +437,9 @@ export interface Performances {
   recrutements_tnt: number
   reabonnements: number
   reabonnements_tnt: number
+  modifications: number
+  prestations: number
+  echanges: number
   points_de_vente: (ActivitePdv & { localite: string | null; stock: number | null })[]
   par_jour: (ActivitePdv & { jour: string })[]
 }

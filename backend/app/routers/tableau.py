@@ -74,6 +74,9 @@ _COMPTEURS = (
     _abonnes(("CREAT",), True),
     _operations(REABONNEMENTS, False),
     _operations(REABONNEMENTS, True),
+    _operations(("MODART",), None),
+    _operations(("PREST",), None),
+    _operations(("PAYECH",), None),
 )
 
 
@@ -82,7 +85,7 @@ def activite_par_pdv(db: Session, debut: date, fin: date, limite: int | None = N
 
     Recrutement = mouvement CREAT du groupe KU (satellite). Les CREAT du tableau TNT sont comptés à part.
     """
-    rec, rec_tnt, rea, rea_tnt = _COMPTEURS
+    rec, rec_tnt, rea, rea_tnt, mod, pre, ech = _COMPTEURS
     requete = (
         select(
             RapportLigne.numdist,
@@ -92,6 +95,9 @@ def activite_par_pdv(db: Session, debut: date, fin: date, limite: int | None = N
             rec_tnt,
             rea,
             rea_tnt,
+            mod,
+            pre,
+            ech,
             func.coalesce(func.sum(RapportLigne.montant_ttc), 0),
         )
         .join(ImportRapport, ImportRapport.id == RapportLigne.import_id)
@@ -105,15 +111,16 @@ def activite_par_pdv(db: Session, debut: date, fin: date, limite: int | None = N
     return [
         ActivitePdv(
             numdist=n, nom=nom, pdv_id=pdv_id, recrutements=a, recrutements_tnt=b, reabonnements=c, reabonnements_tnt=d,
+            modifications=m, prestations=p, echanges=e,
             montant_ttc=float(montant),
         )
-        for n, nom, pdv_id, a, b, c, d, montant in db.execute(requete)
+        for n, nom, pdv_id, a, b, c, d, m, p, e, montant in db.execute(requete)
     ]
 
 
 def activite_par_jour(db: Session, debut: date, fin: date) -> list[PerformanceJour]:
     """La même chose, jour par jour : la date est celle du rapport importé."""
-    rec, rec_tnt, rea, rea_tnt = _COMPTEURS
+    rec, rec_tnt, rea, rea_tnt, mod, pre, ech = _COMPTEURS
     requete = (
         select(
             ImportRapport.date_debut,
@@ -125,20 +132,24 @@ def activite_par_jour(db: Session, debut: date, fin: date) -> list[PerformanceJo
             rec_tnt,
             rea,
             rea_tnt,
+            mod,
+            pre,
+            ech,
         )
         .join(ImportRapport, ImportRapport.id == RapportLigne.import_id)
         .outerjoin(PointDeVente, PointDeVente.numero == RapportLigne.numdist)
         .where(ImportRapport.statut == "ACTIF", ImportRapport.date_debut >= debut, ImportRapport.date_fin <= fin)
         .group_by(ImportRapport.date_debut, RapportLigne.numdist)
-        .having((rec + rec_tnt + rea + rea_tnt) > 0)
+        .having((rec + rec_tnt + rea + rea_tnt + mod + pre + ech) > 0)
         .order_by(ImportRapport.date_debut.desc(), (rec + rec_tnt).desc(), (rea + rea_tnt).desc(), RapportLigne.numdist)
     )
     return [
         PerformanceJour(
             jour=jour, numdist=n, nom=nom_pdv or nom, pdv_id=pdv_id,
             recrutements=a, recrutements_tnt=b, reabonnements=c, reabonnements_tnt=d,
+            modifications=m, prestations=p, echanges=e,
         )
-        for jour, n, nom, pdv_id, nom_pdv, a, b, c, d in db.execute(requete)
+        for jour, n, nom, pdv_id, nom_pdv, a, b, c, d, m, p, e in db.execute(requete)
     ]
 
 
@@ -292,6 +303,9 @@ def performances(db: Db, _: Gestionnaire, du: date | None = None, au: date | Non
             recrutements_tnt=a.recrutements_tnt,
             reabonnements=a.reabonnements,
             reabonnements_tnt=a.reabonnements_tnt,
+            modifications=a.modifications,
+            prestations=a.prestations,
+            echanges=a.echanges,
             stock=stocks[a.pdv_id].stock if a.pdv_id in stocks else None,
         )
         for a in activite_par_pdv(db, du, au)
@@ -320,6 +334,9 @@ def performances(db: Db, _: Gestionnaire, du: date | None = None, au: date | Non
         recrutements_tnt=sum(l.recrutements_tnt for l in lignes),
         reabonnements=sum(l.reabonnements for l in lignes),
         reabonnements_tnt=sum(l.reabonnements_tnt for l in lignes),
+        modifications=sum(l.modifications for l in lignes),
+        prestations=sum(l.prestations for l in lignes),
+        echanges=sum(l.echanges for l in lignes),
         points_de_vente=lignes,
         par_jour=activite_par_jour(db, du, au),
     )

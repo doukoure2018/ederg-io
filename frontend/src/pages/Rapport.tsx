@@ -31,7 +31,7 @@ export default function Rapport() {
       if (r.statut === 'ACTIF') {
         const p = await api<Performances>(`/api/performances?du=${r.date_debut}&au=${r.date_fin}`)
         setActivite(
-          p.points_de_vente.filter((l) => l.recrutements + l.recrutements_tnt + l.reabonnements + l.reabonnements_tnt > 0),
+          p.points_de_vente.filter((l) => l.recrutements + l.recrutements_tnt + l.reabonnements + l.reabonnements_tnt + l.modifications + l.prestations + l.echanges > 0),
         )
       } else {
         setActivite(null)
@@ -109,6 +109,7 @@ export default function Rapport() {
             surStockDepart={rapport.nb_sur_stock_depart}
             avantStockDepart={rapport.nb_avant_stock_depart}
             reabonnements={rapport.reabonnements}
+            operations={rapport.operations}
             ecarts={rapport.nb_ecarts}
           />
         </>
@@ -123,7 +124,8 @@ export default function Rapport() {
           <p className="muet petit-texte">
             Recrutement : mouvement CREAT du groupe KU (satellite), compté par abonné. Recrutement TNT : mouvement
             CREAT du tableau TNT, en bas du rapport. Réabonnement : mouvements REAAP et REAAV, comptés par opération
-            (un abonné qui réabonne deux fois dans la journée compte deux fois).
+            (un abonné qui réabonne deux fois dans la journée compte deux fois). Modification : MODART.
+            Prestation : PREST. Échange : PAYECH.
           </p>
           <ActiviteParPdv lignes={activite} />
         </>

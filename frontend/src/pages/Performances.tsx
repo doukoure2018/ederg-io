@@ -45,7 +45,7 @@ export default function Performances() {
     // Le rang est celui du classement complet : il ne change pas quand on filtre.
     return (donnees?.points_de_vente ?? [])
       .map((p, i) => ({ ...p, rang: i + 1 }))
-      .filter((p) => !actifsSeulement || p.recrutements + p.recrutements_tnt + p.reabonnements + p.reabonnements_tnt > 0)
+      .filter((p) => !actifsSeulement || p.recrutements + p.recrutements_tnt + p.reabonnements + p.reabonnements_tnt + p.modifications + p.prestations + p.echanges > 0)
       .filter((p) => !motif || (p.nom ?? '').toLowerCase().includes(motif) || p.numdist.includes(motif))
   }, [donnees, recherche, actifsSeulement])
 
@@ -66,7 +66,8 @@ export default function Performances() {
       <p className="muet">
         Recrutements et réabonnements de chaque point de vente, d’après les rapports Canal+ importés. Un recrutement
         est un mouvement CREAT du groupe KU (satellite), donc un décodeur vendu ; les CREAT du tableau TNT sont
-        comptés à part. Les réabonnements (REAAP et REAAV) sont comptés par opération. « Par jour » donne le détail à
+        comptés à part. Les réabonnements (REAAP et REAAV), les modifications (MODART), les prestations (PREST) et les échanges
+        (PAYECH) sont comptés par opération. « Par jour » donne le détail à
         chaque date.
       </p>
 
@@ -135,6 +136,14 @@ export default function Performances() {
               <dt>Réabonnements</dt>
               <dd>{formatNombre.format(donnees.reabonnements)}</dd>
               <small className="muet">satellite, + {formatNombre.format(donnees.reabonnements_tnt)} en TNT</small>
+            </div>
+            <div>
+              <dt>Autres opérations</dt>
+              <dd>{formatNombre.format(donnees.modifications + donnees.prestations + donnees.echanges)}</dd>
+              <small className="muet">
+                {formatNombre.format(donnees.modifications)} modifications, {formatNombre.format(donnees.prestations)}{' '}
+                prestations, {formatNombre.format(donnees.echanges)} échanges
+              </small>
             </div>
             <div>
               <dt>Points de vente ayant recruté</dt>

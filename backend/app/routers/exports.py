@@ -177,9 +177,11 @@ def activite(db: Db, _: Gestionnaire, debut: date | None = None, fin: date | Non
     return _classeur(
         f"activite_{debut.isoformat()}",
         "Activité par point de vente",
-        ["N° point de vente", "Point de vente", "Recrutements", "Recrutements TNT", "Réabonnements", "Réabonnements TNT", "Montant TTC (GNF)"],
+        ["N° point de vente", "Point de vente", "Recrutements", "Recrutements TNT", "Réabonnements", "Réabonnements TNT",
+         "Modifications", "Prestations", "Échanges", "Montant TTC (GNF)"],
         [
-            [a.numdist, a.nom, a.recrutements, a.recrutements_tnt, a.reabonnements, a.reabonnements_tnt, a.montant_ttc]
+            [a.numdist, a.nom, a.recrutements, a.recrutements_tnt, a.reabonnements, a.reabonnements_tnt,
+             a.modifications, a.prestations, a.echanges, a.montant_ttc]
             for a in activite_par_pdv(db, debut, fin)
         ],
     )

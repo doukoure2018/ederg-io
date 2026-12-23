@@ -282,6 +282,7 @@ async def importer(
         sur_stock_depart=sum(1 for r in recrutements if r.sur_stock_depart),
         avant_stock_depart=sum(1 for r in recrutements if r.avant_stock_depart),
         reabonnements=_reabonnements((l.tnt, l.cmouvmt, (l.numabo, l.date_mouvement)) for l in rapport.lignes),
+        operations=_operations((l.tnt, l.cmouvmt, l.numabo, l.date_mouvement) for l in rapport.lignes),
         ecarts=dict(ecarts),
         pdvs_inconnus=_pdvs_inconnus(db, rapport),
         remplace=remplace,
@@ -317,13 +318,26 @@ def _reabonnements(operations) -> dict[str, dict[str, int]]:
     return resultat
 
 
-def _reabonnements_import(db: Session, import_id: int) -> dict[str, dict[str, int]]:
+def _operations(lignes) -> dict[str, dict[str, int]]:
+    """Toutes les opérations du rapport par code mouvement, satellite et TNT à part.
+
+    `lignes` : des quadruplets (tnt, code mouvement, abonné, date). Une opération est un abonné à une heure
+    donnée ; un recrutement (CREAT) est compté par abonné, comme partout ailleurs.
+    """
+    vus: dict[str, dict[str, set]] = {}
+    for tnt, code, numabo, quand in lignes:
+        cle = numabo if code == "CREAT" else (numabo, quand)
+        vus.setdefault(code, {"satellite": set(), "tnt": set()})["tnt" if tnt else "satellite"].add(cle)
+    return {code: {nom: len(cles) for nom, cles in par.items()} for code, par in sorted(vus.items())}
+
+
+def _lignes_import(db: Session, import_id: int) -> list[tuple]:
     lignes = db.execute(
         select(RapportLigne.groupe, RapportLigne.cmouvmt, RapportLigne.numabo, RapportLigne.date_mouvement)
-        .where(RapportLigne.import_id == import_id, RapportLigne.cmouvmt.in_(("REAAP", "REAAV")))
+        .where(RapportLigne.import_id == import_id)
         .distinct()
     )
-    return _reabonnements((est_tnt(groupe), code, (numabo, quand)) for groupe, code, numabo, quand in lignes)
+    return [(est_tnt(groupe), code, numabo, quand) for groupe, code, numabo, quand in lignes]
 
 
 def _sur_depart(db: Session, import_id: int | None = None) -> dict[int, tuple[int, int]]:
@@ -390,7 +404,9 @@ def lire(import_id: int, db: Db, _: Gestionnaire) -> ImportLu:
     import_ = _trouver_import(db, import_id)
     auteur = db.scalar(select(Utilisateur.nom).where(Utilisateur.id == import_.importe_par_id))
     lu = _import_lu(import_, auteur, _sur_depart(db, import_.id).get(import_.id, (0, 0)))
-    lu.reabonnements = _reabonnements_import(db, import_.id)
+    lignes = _lignes_import(db, import_.id)
+    lu.reabonnements = _reabonnements((tnt, code, (numabo, quand)) for tnt, code, numabo, quand in lignes)
+    lu.operations = _operations(lignes)
     return lu
 
 

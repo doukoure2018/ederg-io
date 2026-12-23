@@ -3,6 +3,15 @@ import { formatNombre, jour, type ActivitePdv } from '../api'
 
 type Ligne = ActivitePdv & { jour?: string; rang?: number; localite?: string | null; stock?: number | null }
 
+const AUTRES = [
+  ['recrutements_tnt', 'Recrut. TNT'],
+  ['reabonnements', 'Réabo.'],
+  ['reabonnements_tnt', 'Réabo. TNT'],
+  ['modifications', 'Modif.'],
+  ['prestations', 'Prest.'],
+  ['echanges', 'Échanges'],
+] as const
+
 const nombre = (n: number) => (n === 0 ? <span className="muet">0</span> : formatNombre.format(n))
 
 /**
@@ -11,7 +20,7 @@ const nombre = (n: number) => (n === 0 ? <span className="muet">0</span> : forma
  */
 export default function ActiviteParPdv({ lignes, parJour = false, avecStock = false }: { lignes: Ligne[]; parJour?: boolean; avecStock?: boolean }) {
   const record = Math.max(1, ...lignes.map((l) => l.recrutements))
-  const total = (cle: 'recrutements' | 'recrutements_tnt' | 'reabonnements' | 'reabonnements_tnt') =>
+  const total = (cle: (typeof AUTRES)[number][0] | 'recrutements') =>
     lignes.reduce((somme, l) => somme + l[cle], 0)
   return (
     <div className="tableau-defilant">
@@ -21,9 +30,11 @@ export default function ActiviteParPdv({ lignes, parJour = false, avecStock = fa
             {parJour ? <th>Date</th> : <th>Rang</th>}
             <th>Point de vente</th>
             <th>Recrutements</th>
-            <th className="nombre">Recrutements TNT</th>
-            <th className="nombre">Réabonnements</th>
-            <th className="nombre">Réabonnements TNT</th>
+            {AUTRES.map(([cle, libelle]) => (
+              <th key={cle} className="nombre">
+                {libelle}
+              </th>
+            ))}
             {avecStock && <th className="nombre">Stock actuel</th>}
           </tr>
         </thead>
@@ -47,15 +58,11 @@ export default function ActiviteParPdv({ lignes, parJour = false, avecStock = fa
                   </span>
                 </div>
               </td>
-              <td data-libelle="Recrutements TNT" className="nombre">
-                {nombre(l.recrutements_tnt)}
-              </td>
-              <td data-libelle="Réabonnements" className="nombre">
-                {nombre(l.reabonnements)}
-              </td>
-              <td data-libelle="Réabonnements TNT" className="nombre">
-                {nombre(l.reabonnements_tnt)}
-              </td>
+              {AUTRES.map(([cle, libelle]) => (
+                <td key={cle} data-libelle={libelle} className="nombre">
+                  {nombre(l[cle])}
+                </td>
+              ))}
               {avecStock && (
                 <td data-libelle="Stock actuel" className="nombre">
                   {l.stock == null ? '—' : formatNombre.format(l.stock)}
@@ -73,15 +80,11 @@ export default function ActiviteParPdv({ lignes, parJour = false, avecStock = fa
             <td>
               <strong>{formatNombre.format(total('recrutements'))}</strong>
             </td>
-            <td className="nombre">
-              <strong>{formatNombre.format(total('recrutements_tnt'))}</strong>
-            </td>
-            <td className="nombre">
-              <strong>{formatNombre.format(total('reabonnements'))}</strong>
-            </td>
-            <td className="nombre">
-              <strong>{formatNombre.format(total('reabonnements_tnt'))}</strong>
-            </td>
+            {AUTRES.map(([cle]) => (
+              <td key={cle} className="nombre">
+                <strong>{formatNombre.format(total(cle))}</strong>
+              </td>
+            ))}
             {avecStock && <td />}
           </tr>
         </tfoot>

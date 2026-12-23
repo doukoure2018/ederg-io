@@ -1952,3 +1952,7 @@ circle.serie-4 { stroke: var(--serie-4); }
   color: var(--encre-douce);
   font-size: 0.925rem;
 }
+
+.barre-perf span {
+  min-width: 3rem;
+}

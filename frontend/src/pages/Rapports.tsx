@@ -245,6 +245,7 @@ function ImportRapportModale(props: { onFermer: () => void; onImporte: (id: numb
             surStockDepart={apercu.sur_stock_depart}
             avantStockDepart={apercu.avant_stock_depart}
             reabonnements={apercu.reabonnements}
+            operations={apercu.operations}
             ecarts={nbEcarts}
           />
 

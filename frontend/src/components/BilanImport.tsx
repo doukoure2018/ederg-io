@@ -1,4 +1,4 @@
-import { formatNombre, LIBELLE_ECART, LIBELLE_MOUVEMENT_CANAL, type Reabonnements } from '../api'
+import { formatNombre, LIBELLE_ECART, LIBELLE_MOUVEMENT_CANAL, ORDRE_MOUVEMENT_CANAL, type Reabonnements } from '../api'
 
 interface Props {
   lignes: number
@@ -9,11 +9,12 @@ interface Props {
   surStockDepart: number
   avantStockDepart: number
   reabonnements?: Reabonnements
+  operations?: Record<string, { satellite: number; tnt: number }>
   ecarts: number
 }
 
 /** Les chiffres d'un rapport : utilisé pour l'aperçu avant import comme pour le détail après. */
-export default function BilanImport({ lignes, mouvements, recrutements, recrutementsTnt, rapproches, surStockDepart, avantStockDepart, reabonnements, ecarts }: Props) {
+export default function BilanImport({ lignes, mouvements, recrutements, recrutementsTnt, rapproches, surStockDepart, avantStockDepart, reabonnements, operations, ecarts }: Props) {
   return (
     <>
       <dl className="chiffres">
@@ -57,33 +58,53 @@ export default function BilanImport({ lignes, mouvements, recrutements, recrutem
           sont pas des écarts.
         </p>
       )}
-      {reabonnements?.satellite && reabonnements.tnt && (
+      {operations && Object.keys(operations).length > 0 && (
         <div className="tableau-defilant">
           <table className="tableau">
             <thead>
               <tr>
-                <th>Réabonnements</th>
-                <th className="nombre">À échéance (REAAP)</th>
-                <th className="nombre">D’avance (REAAV)</th>
+                <th>Opérations du rapport</th>
+                <th className="nombre">Satellite (groupe KU)</th>
+                <th className="nombre">TNT</th>
                 <th className="nombre">Total</th>
               </tr>
             </thead>
             <tbody>
-              {(['satellite', 'tnt'] as const).map((cle) => (
-                <tr key={cle}>
-                  <td data-libelle="Réabonnements">{cle === 'satellite' ? 'Satellite (groupe KU)' : 'TNT'}</td>
-                  <td data-libelle="À échéance (REAAP)" className="nombre">
-                    {formatNombre.format(reabonnements[cle]!.echeance)}
+              {codes(operations).map((code) => (
+                <tr key={code}>
+                  <td data-libelle="Opération">
+                    {LIBELLE_MOUVEMENT_CANAL[code] ?? code} <span className="muet petit-texte">{code}</span>
                   </td>
-                  <td data-libelle="D’avance (REAAV)" className="nombre">
-                    {formatNombre.format(reabonnements[cle]!.avance)}
+                  <td data-libelle="Satellite" className="nombre">
+                    {formatNombre.format(operations[code].satellite)}
+                  </td>
+                  <td data-libelle="TNT" className="nombre">
+                    {formatNombre.format(operations[code].tnt)}
                   </td>
                   <td data-libelle="Total" className="nombre">
-                    <strong>{formatNombre.format(reabonnements[cle]!.total)}</strong>
+                    <strong>{formatNombre.format(operations[code].satellite + operations[code].tnt)}</strong>
                   </td>
                 </tr>
               ))}
             </tbody>
+            {reabonnements?.satellite && reabonnements.tnt && (
+              <tfoot>
+                <tr>
+                  <td>
+                    <strong>Réabonnements</strong> <span className="muet petit-texte">REAAP + REAAV</span>
+                  </td>
+                  <td className="nombre">
+                    <strong>{formatNombre.format(reabonnements.satellite.total)}</strong>
+                  </td>
+                  <td className="nombre">
+                    <strong>{formatNombre.format(reabonnements.tnt.total)}</strong>
+                  </td>
+                  <td className="nombre">
+                    <strong>{formatNombre.format(reabonnements.satellite.total + reabonnements.tnt.total)}</strong>
+                  </td>
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       )}
@@ -97,7 +118,7 @@ export default function BilanImport({ lignes, mouvements, recrutements, recrutem
           <dl className="repartition">
             {Object.entries(mouvements).map(([code, nombre]) => (
               <div key={code}>
-                <dt>{(LIBELLE_MOUVEMENT_CANAL[code] ?? code).replace(' (lignes)', '')}</dt>
+                <dt>{LIBELLE_MOUVEMENT_CANAL[code] ?? code}</dt>
                 <dd>{formatNombre.format(nombre)}</dd>
               </div>
             ))}
@@ -111,4 +132,9 @@ export default function BilanImport({ lignes, mouvements, recrutements, recrutem
 export function PastilleEcart({ code }: { code: string | null }) {
   if (!code) return <span className="pastille vert">Rapproché</span>
   return <span className="pastille rouge">{LIBELLE_ECART[code] ?? code}</span>
+}
+
+function codes(operations: Record<string, unknown>) {
+  const connus = ORDRE_MOUVEMENT_CANAL.filter((code) => code in operations)
+  return [...connus, ...Object.keys(operations).filter((code) => !ORDRE_MOUVEMENT_CANAL.includes(code)).sort()]
 }
