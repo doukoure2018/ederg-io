@@ -149,6 +149,17 @@ export default function PointsDeVente() {
                     <td data-libelle="Localité">{p.localite ?? '—'}</td>
                     <td data-libelle="Stock" className="nombre">
                       {formatNombre.format(p.stock)}
+                      {(p.stock_tnt > 0 || p.stock_nu > 0) && (
+                        <div className="petit-texte muet">
+                          {[
+                            `Sat. ${formatNombre.format(p.stock - p.stock_tnt - p.stock_nu)}`,
+                            p.stock_tnt > 0 && `TNT ${formatNombre.format(p.stock_tnt)}`,
+                            p.stock_nu > 0 && `Nus ${formatNombre.format(p.stock_nu)}`,
+                          ]
+                            .filter(Boolean)
+                            .join(', ')}
+                        </div>
+                      )}
                     </td>
                     <td data-libelle="Vendus" className="nombre">
                       {formatNombre.format(p.vendus)}

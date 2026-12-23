@@ -29,6 +29,7 @@ from app.models import (
     maintenant,
 )
 from app.routers.entrepots import disponibles
+from app.types_decodeur import LIBELLE, TYPES, type_du_numero
 from app.schemas import CommandeCreation, CommandeLue, DecodeurScanne, LieuCourt, Motif, NumeroPhoto, PdvCourt, Scan
 
 router = APIRouter(prefix="/api/commandes", tags=["commandes"])
@@ -58,12 +59,21 @@ def _lues(db: Session, *filtres, detail: bool = False) -> list[CommandeLue]:
         .limit(300)
     ).all()
 
+    scannes_par_type: dict[tuple[int, str], int] = {}
+    if lignes:
+        for commande_id, type_decodeur, nombre in db.execute(
+            select(CommandeDecodeur.commande_id, Decodeur.type, func.count())
+            .join(Decodeur, Decodeur.id == CommandeDecodeur.decodeur_id)
+            .where(CommandeDecodeur.commande_id.in_([ligne[0].id for ligne in lignes]))
+            .group_by(CommandeDecodeur.commande_id, Decodeur.type)
+        ):
+            scannes_par_type[(commande_id, type_decodeur)] = nombre
     resultat = []
     for commande, pdv, entrepot, cree_par, prepare_par, cloture_par, nb in lignes:
         decodeurs = None
         if detail:
             decodeurs = [
-                DecodeurScanne(id=d.id, numero=d.numero, numero_carte=d.numero_carte, scanne_le=le, scanne_par=par)
+                DecodeurScanne(id=d.id, numero=d.numero, numero_carte=d.numero_carte, type=d.type, scanne_le=le, scanne_par=par)
                 for d, le, par in db.execute(
                     select(Decodeur, CommandeDecodeur.scanne_le, Utilisateur.nom)
                     .join(CommandeDecodeur, CommandeDecodeur.decodeur_id == Decodeur.id)
@@ -78,6 +88,10 @@ def _lues(db: Session, *filtres, detail: bool = False) -> list[CommandeLue]:
                 statut=commande.statut,
                 quantite=commande.quantite,
                 scannes=nb,
+                par_type={
+                    t: {"demandes": demande, "scannes": scannes_par_type.get((commande.id, t), 0)}
+                    for t, demande in commande.demandes().items()
+                },
                 pdv=PdvCourt(id=pdv.id, numero=pdv.numero, nom=pdv.nom, localite=pdv.localite),
                 entrepot=LieuCourt(id=commande.entrepot_id, nom=entrepot),
                 commentaire=commande.commentaire,
@@ -139,16 +153,24 @@ def creer(donnees: CommandeCreation, db: Db, acteur: Gestionnaire) -> CommandeLu
     entrepot = db.get(Entrepot, donnees.entrepot_id)
     if entrepot is None or not entrepot.actif:
         raise erreur(400, "ENTREPOT_INDISPONIBLE", "Cet entrepôt n'existe pas ou est désactivé.")
+    quantites = donnees.par_type()
+    total = sum(quantites.values())
+    if total < 1:
+        raise erreur(422, "QUANTITE_MANQUANTE", "Saisissez la quantité d'au moins un type de décodeur.")
+    if total > 500:
+        raise erreur(422, "QUANTITE_TROP_GRANDE", "Une commande ne dépasse pas 500 décodeurs.")
     commande = Commande(
         pdv_id=pdv.id,
         entrepot_id=entrepot.id,
-        quantite=donnees.quantite,
+        quantite=total,
+        quantite_tnt=quantites["TNT"],
+        quantite_nu=quantites["NU"],
         commentaire=donnees.commentaire,
         cree_par_id=acteur.id,
     )
     db.add(commande)
     db.flush()
-    journaliser(db, acteur, "COMMANDE_CREEE", commande, {"pdv": pdv.nom, "quantite": commande.quantite})
+    journaliser(db, acteur, "COMMANDE_CREEE", commande, {"pdv": pdv.nom, "quantite": commande.quantite, "par_type": quantites})
     db.commit()
     return _detail(db, commande.id)
 
@@ -203,18 +225,36 @@ def scanner(commande_id: int, donnees: Scan, db: Db, acteur: UtilisateurCourant)
         if autre == commande.id:
             raise erreur(409, "DEJA_SCANNE", f"Le décodeur {numero} est déjà scanné pour cette commande.")
         raise erreur(409, "DECODEUR_RESERVE", f"Le décodeur {numero} est déjà réservé pour la commande n° {autre}.")
-    if _nb_scannes(db, commande.id) >= commande.quantite:
+    type_decodeur = type_du_numero(numero, donnees.type)
+    libelle = LIBELLE[type_decodeur]
+    demandes = commande.demandes()[type_decodeur]
+    if demandes == 0:
         raise erreur(
-            409, "COMMANDE_COMPLETE", f"Les {commande.quantite} décodeurs de cette commande sont déjà scannés."
+            409,
+            "TYPE_NON_COMMANDE",
+            f"Le décodeur {numero} est un décodeur {libelle}, et cette commande n'en comporte pas.",
         )
-    if disponibles(db, entrepot.id) < 1:
+    deja = db.scalar(
+        select(func.count())
+        .select_from(CommandeDecodeur)
+        .join(Decodeur, Decodeur.id == CommandeDecodeur.decodeur_id)
+        .where(CommandeDecodeur.commande_id == commande.id, Decodeur.type == type_decodeur)
+    )
+    if deja >= demandes:
+        raise erreur(
+            409,
+            "COMMANDE_COMPLETE",
+            f"Les {demandes} décodeur(s) {libelle} de cette commande sont déjà scannés."
+            if commande.quantite != demandes
+            else f"Les {commande.quantite} décodeurs de cette commande sont déjà scannés.",
+        )
+    if disponibles(db, entrepot.id, type_decodeur) < 1:
         raise erreur(
             409,
             "STOCK_INSUFFISANT",
-            f"L'entrepôt « {entrepot.nom} » n'a plus de décodeur disponible. Vérifiez la quantité saisie en stock.",
+            f"L'entrepôt « {entrepot.nom} » n'a plus de décodeur {libelle} disponible. Vérifiez la quantité saisie en stock.",
         )
-
-    decodeur = Decodeur(numero=numero, etat=RESERVE, entrepot_id=entrepot.id)
+    decodeur = Decodeur(numero=numero, type=type_decodeur, etat=RESERVE, entrepot_id=entrepot.id)
     db.add(decodeur)
     try:
         db.flush()
@@ -294,16 +334,20 @@ def valider(commande_id: int, db: Db, acteur: Gestionnaire) -> CommandeLue:
                 commentaire=f"Commande n° {commande.id}",
             )
         )
-    db.add(
-        MouvementEntrepot(
-            entrepot_id=commande.entrepot_id,
-            type="SORTIE",
-            quantite=-len(decodeurs),
-            commande_id=commande.id,
-            acteur_id=acteur.id,
-            commentaire=f"Commande n° {commande.id}",
-        )
-    )
+    for type_decodeur in TYPES:
+        nombre = sum(1 for d in decodeurs if d.type == type_decodeur)
+        if nombre:
+            db.add(
+                MouvementEntrepot(
+                    entrepot_id=commande.entrepot_id,
+                    type="SORTIE",
+                    type_decodeur=type_decodeur,
+                    quantite=-nombre,
+                    commande_id=commande.id,
+                    acteur_id=acteur.id,
+                    commentaire=f"Commande n° {commande.id}",
+                )
+            )
     commande.statut = "VALIDEE"
     commande.cloture_par_id = acteur.id
     commande.cloture_le = maintenant()

@@ -10,7 +10,10 @@ import {
   type Commande,
   type Entrepot,
   type PointDeVente,
+  TYPES_DECODEUR,
+  type TypeDecodeur,
 } from '../api'
+import StockParType from '../components/StockParType'
 import { useAuth } from '../auth'
 import Modale from '../components/Modale'
 
@@ -108,6 +111,11 @@ export default function Commandes() {
                   <td data-libelle="Entrepôt">{c.entrepot.nom}</td>
                   <td data-libelle="Scannés" className="nombre">
                     {c.scannes} / {c.quantite}
+                    {(c.par_type.TNT.demandes > 0 || c.par_type.NU.demandes > 0) && (
+                      <div className="petit-texte">
+                        <StockParType quantites={{ SAT: c.par_type.SAT.demandes, TNT: c.par_type.TNT.demandes, NU: c.par_type.NU.demandes }} />
+                      </div>
+                    )}
                   </td>
                   <td data-libelle="État">
                     <span className={`pastille ${COULEUR_STATUT_COMMANDE[c.statut]}`}>
@@ -137,7 +145,7 @@ function NouvelleCommande(props: { onFermer: () => void; onCreee: (id: number) =
   const [recherche, setRecherche] = useState('')
   const [pdvId, setPdvId] = useState('')
   const [entrepotId, setEntrepotId] = useState('')
-  const [quantite, setQuantite] = useState('10')
+  const [saisie, setSaisie] = useState<Record<TypeDecodeur, string>>({ SAT: '10', TNT: '', NU: '' })
   const [commentaire, setCommentaire] = useState('')
   const [erreur, setErreur] = useState('')
   const [envoi, setEnvoi] = useState(false)
@@ -159,7 +167,9 @@ function NouvelleCommande(props: { onFermer: () => void; onCreee: (id: number) =
   // le choix fait à la main s'il est encore dans la liste filtrée, sinon le premier proposé.
   const pdv = proposes.find((p) => String(p.id) === pdvId) ?? proposes[0]
   const entrepot = entrepots.find((e) => String(e.id) === entrepotId)
-  const demande = Number(quantite) || 0
+  const demandes = Object.fromEntries(TYPES_DECODEUR.map((t) => [t.cle, Number(saisie[t.cle]) || 0])) as Record<TypeDecodeur, number>
+  const demande = TYPES_DECODEUR.reduce((somme, t) => somme + demandes[t.cle], 0)
+  const manques = entrepot ? TYPES_DECODEUR.filter((t) => demandes[t.cle] > entrepot.par_type[t.cle].en_stock) : []
 
   async function soumettre(e: FormEvent) {
     e.preventDefault()
@@ -171,7 +181,9 @@ function NouvelleCommande(props: { onFermer: () => void; onCreee: (id: number) =
         body: {
           pdv_id: pdv?.id,
           entrepot_id: Number(entrepotId),
-          quantite: demande,
+          quantite: demandes.SAT,
+          quantite_tnt: demandes.TNT,
+          quantite_nu: demandes.NU,
           commentaire: commentaire.trim() || null,
         },
       })
@@ -228,22 +240,36 @@ function NouvelleCommande(props: { onFermer: () => void; onCreee: (id: number) =
             ))}
           </select>
         </label>
-        <label className="champ">
-          Nombre de décodeurs
-          <input
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={500}
-            value={quantite}
-            onChange={(e) => setQuantite(e.target.value)}
-            required
-          />
-        </label>
-        {entrepot && demande > entrepot.en_stock && (
+        <fieldset className="groupe-champs">
+          <legend>Nombre de décodeurs, par type</legend>
+          <div className="grille-types">
+            {TYPES_DECODEUR.map((t) => (
+              <label className="champ" key={t.cle}>
+                {t.libelle}
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={500}
+                  step={1}
+                  value={saisie[t.cle]}
+                  onChange={(e) => setSaisie({ ...saisie, [t.cle]: e.target.value })}
+                  placeholder="0"
+                />
+                {entrepot && <span className="aide">{formatNombre.format(entrepot.par_type[t.cle].en_stock)} disponible(s)</span>}
+              </label>
+            ))}
+          </div>
+          <p className="muet petit-texte">
+            Total : {formatNombre.format(demande)} décodeur(s). « Nu » : décodeur seul, pour un échange.
+          </p>
+        </fieldset>
+        {manques.length > 0 && (
           <p className="alerte ambre">
-            Cet entrepôt n’a que {formatNombre.format(entrepot.en_stock)} décodeur{entrepot.en_stock > 1 ? 's' : ''}{' '}
-            disponible{entrepot.en_stock > 1 ? 's' : ''} : la commande ne pourra pas être préparée en entier.
+            {manques
+              .map((t) => `${t.libelle} : ${formatNombre.format(entrepot!.par_type[t.cle].en_stock)} disponible(s) pour ${formatNombre.format(demandes[t.cle])} demandé(s)`)
+              .join(' ; ')}
+            . La commande ne pourra pas être préparée en entier.
           </p>
         )}
         <label className="champ">
@@ -260,7 +286,7 @@ function NouvelleCommande(props: { onFermer: () => void; onCreee: (id: number) =
           <button type="button" className="bouton discret" onClick={props.onFermer}>
             Annuler
           </button>
-          <button className="bouton principal" disabled={envoi || !pdv}>
+          <button className="bouton principal" disabled={envoi || !pdv || demande < 1}>
             {envoi ? 'Création…' : 'Créer la commande'}
           </button>
         </div>

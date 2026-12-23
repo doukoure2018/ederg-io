@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { PastilleType } from '../components/StockParType'
 import {
   api,
+  LIBELLE_TYPE,
+  TYPES_DECODEUR,
+  type TypeDecodeur,
   formatDate,
   formatNombre,
   messageErreur,
@@ -73,13 +77,22 @@ export default function Entrepot() {
 
       {entrepot && (
         <dl className="chiffres">
+          {TYPES_DECODEUR.map((t) => (
+            <div key={t.cle}>
+              <dt>{t.libelle}</dt>
+              <dd>{formatNombre.format(entrepot.par_type[t.cle].en_stock)}</dd>
+              <small className="muet">
+                disponibles
+                {entrepot.par_type[t.cle].reserves > 0 && `, + ${formatNombre.format(entrepot.par_type[t.cle].reserves)} réservés`}
+              </small>
+            </div>
+          ))}
           <div>
-            <dt>Disponibles</dt>
+            <dt>Total disponible</dt>
             <dd>{formatNombre.format(entrepot.en_stock)}</dd>
-          </div>
-          <div>
-            <dt>Réservés pour une commande</dt>
-            <dd>{formatNombre.format(entrepot.reserves)}</dd>
+            <small className="muet">
+              {entrepot.reserves > 0 ? `+ ${formatNombre.format(entrepot.reserves)} réservés pour une commande` : 'tous types confondus'}
+            </small>
           </div>
           {entrepot.localite && (
             <div>
@@ -119,6 +132,7 @@ export default function Entrepot() {
               <tr>
                 <th>Date</th>
                 <th>Mouvement</th>
+                <th>Type</th>
                 <th className="nombre">Quantité</th>
                 <th>Détail</th>
                 <th>Par</th>
@@ -129,6 +143,9 @@ export default function Entrepot() {
                 <tr key={m.id}>
                   <td data-libelle="Date">{formatDate.format(new Date(m.cree_le))}</td>
                   <td data-libelle="Mouvement">{LIBELLE_MOUVEMENT[m.type] ?? m.type}</td>
+                  <td data-libelle="Type">
+                    <PastilleType type={m.type_decodeur} />
+                  </td>
                   <td data-libelle="Quantité" className="nombre">
                     <span className={m.type === 'ENTREE' ? 'pastille vert' : m.type === 'RETRAIT' ? 'pastille ambre' : 'pastille gris'}>
                       {m.quantite > 0 ? '+' : '−'}
@@ -161,7 +178,7 @@ export default function Entrepot() {
   )
 }
 
-/** Entrée d'une livraison, ou retrait pour corriger : dans les deux cas on saisit un nombre. */
+/** Entrée d'une livraison (une quantité par type) ou retrait pour corriger (un type à la fois). */
 function SaisieQuantite(props: {
   entrepot: EntrepotType
   retrait: boolean
@@ -169,16 +186,22 @@ function SaisieQuantite(props: {
   onTermine: (message: string) => void
 }) {
   const { entrepot, retrait } = props
-  const [quantite, setQuantite] = useState('')
+  const [saisie, setSaisie] = useState<Record<TypeDecodeur, string>>({ SAT: '', TNT: '', NU: '' })
+  const [type, setType] = useState<TypeDecodeur>('SAT')
   const [texte, setTexte] = useState('')
   const [erreur, setErreur] = useState('')
   const [envoi, setEnvoi] = useState(false)
 
-  const nombre = Number(quantite)
-  const valide = Number.isInteger(nombre) && nombre >= 1
-  const trop = retrait && valide && nombre > entrepot.en_stock
-  const apres = valide ? entrepot.en_stock + (retrait ? -nombre : nombre) : null
+  const nombres = Object.fromEntries(TYPES_DECODEUR.map((t) => [t.cle, Number(saisie[t.cle]) || 0])) as Record<TypeDecodeur, number>
+  const entiers = TYPES_DECODEUR.every((t) => Number.isInteger(nombres[t.cle]) && nombres[t.cle] >= 0)
+  const nombre = retrait ? nombres[type] : TYPES_DECODEUR.reduce((somme, t) => somme + nombres[t.cle], 0)
+  const valide = entiers && nombre >= 1
+  const libres = entrepot.par_type[type].en_stock
+  const trop = retrait && valide && nombre > libres
   const pluriel = nombre > 1 ? 's' : ''
+  const detail = TYPES_DECODEUR.filter((t) => nombres[t.cle] > 0)
+    .map((t) => `${formatNombre.format(nombres[t.cle])} ${t.cle === 'NU' && nombres.NU === 1 ? 'nu' : t.pluriel}`)
+    .join(', ')
 
   async function soumettre(e: FormEvent) {
     e.preventDefault()
@@ -186,14 +209,14 @@ function SaisieQuantite(props: {
     setEnvoi(true)
     try {
       if (retrait) {
-        await api(`/api/entrepots/${entrepot.id}/retraits`, { method: 'POST', body: { quantite: nombre, motif: texte } })
-        props.onTermine(`${formatNombre.format(nombre)} décodeur${pluriel} retiré${pluriel} du stock.`)
+        await api(`/api/entrepots/${entrepot.id}/retraits`, { method: 'POST', body: { quantite: nombre, type, motif: texte } })
+        props.onTermine(`${formatNombre.format(nombre)} décodeur${pluriel} ${LIBELLE_TYPE[type]} retiré${pluriel} du stock.`)
       } else {
         await api(`/api/entrepots/${entrepot.id}/entrees`, {
           method: 'POST',
-          body: { quantite: nombre, commentaire: texte.trim() || null },
+          body: { quantite: nombres.SAT, quantite_tnt: nombres.TNT, quantite_nu: nombres.NU, commentaire: texte.trim() || null },
         })
-        props.onTermine(`${formatNombre.format(nombre)} décodeur${pluriel} ajouté${pluriel} au stock.`)
+        props.onTermine(`${formatNombre.format(nombre)} décodeur${pluriel} ajouté${pluriel} au stock : ${detail}.`)
       }
     } catch (err) {
       setErreur(messageErreur(err))
@@ -204,29 +227,71 @@ function SaisieQuantite(props: {
   return (
     <Modale titre={`${retrait ? 'Retirer du stock' : 'Ajouter des décodeurs'} — ${entrepot.nom}`} onFermer={props.onFermer}>
       <form onSubmit={soumettre}>
-        <label className="champ">
-          {retrait ? 'Nombre de décodeurs à retirer' : 'Nombre de décodeurs reçus'}
-          <input
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={retrait ? entrepot.en_stock : 100000}
-            step={1}
-            value={quantite}
-            onChange={(e) => setQuantite(e.target.value)}
-            required
-            autoFocus
-          />
-          <span className="aide">
-            {apres !== null && !trop
-              ? `Disponibles : ${formatNombre.format(entrepot.en_stock)} aujourd’hui, ${formatNombre.format(apres)} après.`
-              : `Disponibles aujourd’hui : ${formatNombre.format(entrepot.en_stock)}.`}
-          </span>
-        </label>
+        {retrait ? (
+          <>
+            <label className="champ">
+              Type de décodeur
+              <select value={type} onChange={(e) => setType(e.target.value as TypeDecodeur)}>
+                {TYPES_DECODEUR.map((t) => (
+                  <option key={t.cle} value={t.cle}>
+                    {t.libelle} — {formatNombre.format(entrepot.par_type[t.cle].en_stock)} disponible(s)
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="champ">
+              Nombre de décodeurs à retirer
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={libres}
+                step={1}
+                value={saisie[type]}
+                onChange={(e) => setSaisie({ ...saisie, [type]: e.target.value })}
+                required
+                autoFocus
+              />
+              <span className="aide">
+                {valide && !trop
+                  ? `${LIBELLE_TYPE[type]} : ${formatNombre.format(libres)} disponibles aujourd’hui, ${formatNombre.format(libres - nombre)} après.`
+                  : `${LIBELLE_TYPE[type]} : ${formatNombre.format(libres)} disponibles aujourd’hui.`}
+              </span>
+            </label>
+          </>
+        ) : (
+          <>
+            <p className="muet">Saisissez la quantité reçue de chaque type. Laissez vide un type absent de la livraison.</p>
+            <div className="grille-types">
+              {TYPES_DECODEUR.map((t, i) => (
+                <label className="champ" key={t.cle}>
+                  {t.cle === 'NU' ? 'Décodeurs nus' : `Décodeurs ${t.libelle === 'TNT' ? 'TNT' : 'satellite'}`}
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={100000}
+                    step={1}
+                    value={saisie[t.cle]}
+                    onChange={(e) => setSaisie({ ...saisie, [t.cle]: e.target.value })}
+                    placeholder="0"
+                    autoFocus={i === 0}
+                  />
+                  <span className="aide">
+                    {formatNombre.format(entrepot.par_type[t.cle].en_stock)} en stock
+                    {nombres[t.cle] > 0 && `, ${formatNombre.format(entrepot.par_type[t.cle].en_stock + nombres[t.cle])} après`}
+                  </span>
+                </label>
+              ))}
+            </div>
+            <p className="muet petit-texte">
+              Un décodeur nu est un décodeur seul, remis lors d’un échange (ligne PAYECH du rapport Canal+).
+            </p>
+          </>
+        )}
         {trop && (
           <p className="alerte ambre">
-            Cet entrepôt n’a que {formatNombre.format(entrepot.en_stock)} décodeur{entrepot.en_stock > 1 ? 's' : ''}{' '}
-            disponible{entrepot.en_stock > 1 ? 's' : ''}.
+            Cet entrepôt n’a que {formatNombre.format(libres)} décodeur(s) {LIBELLE_TYPE[type]} disponible(s).
           </p>
         )}
         <label className="champ">

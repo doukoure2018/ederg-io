@@ -34,7 +34,7 @@ def tableau(client, entetes, **params):
 
 def test_tableau_vide(client, logistique):
     t = tableau(client, logistique)
-    assert t["stock"] == {"en_entrepot": 0, "reserves": 0, "chez_pdv": 0, "vendus": 0}
+    assert {c: t["stock"][c] for c in ("en_entrepot", "reserves", "chez_pdv", "vendus")} == {"en_entrepot": 0, "reserves": 0, "chez_pdv": 0, "vendus": 0}
     assert t["a_faire"]["dernier_rapport"] is None and t["a_faire"]["jours_sans_rapport"] == 0
     assert t["pdvs_stock_bas"] == [] and t["activite"] == [] and t["meilleurs_pdvs"] == []
     assert t["seuils"] == {"seuil_pdv": 3, "seuil_entrepot": 20}
@@ -44,7 +44,7 @@ def test_tableau_apres_un_rapport(client, logistique, stock):
     importer(client, logistique, rapport_d_hier())
     t = tableau(client, logistique)
 
-    assert t["stock"] == {"en_entrepot": 1, "reserves": 1, "chez_pdv": 2, "vendus": 1}
+    assert {c: t["stock"][c] for c in ("en_entrepot", "reserves", "chez_pdv", "vendus")} == {"en_entrepot": 1, "reserves": 1, "chez_pdv": 2, "vendus": 1}
     assert t["a_faire"]["ecarts_a_traiter"] == 1
     assert t["a_faire"]["jours_sans_rapport"] == 0
 
@@ -90,10 +90,10 @@ def test_commande_en_cours_signalee_et_entrepot_bas(client, logistique):
             client.post(f"/api/commandes/{c['id']}/valider", headers=logistique)
 
     t = tableau(client, logistique)
-    assert t["stock"] == {"en_entrepot": 0, "reserves": 1, "chez_pdv": 1, "vendus": 0}
+    assert {c: t["stock"][c] for c in ("en_entrepot", "reserves", "chez_pdv", "vendus")} == {"en_entrepot": 0, "reserves": 1, "chez_pdv": 1, "vendus": 0}
     assert (t["a_faire"]["commandes_a_preparer"], t["a_faire"]["commandes_a_valider"]) == (0, 1)
     assert [(p["nom"], p["stock"], p["commande_en_cours"]) for p in t["pdvs_stock_bas"]] == [("PDV CENT", 1, True)]
-    assert t["entrepots_stock_bas"] == [{"id": e["id"], "nom": "Entrepôt A", "en_stock": 0}]
+    assert [(a["id"], a["nom"], a["en_stock"], a["types_bas"]) for a in t["entrepots_stock_bas"]] == [(e["id"], "Entrepôt A", 0, ["SAT"])]
 
 
 def feuille(reponse):
@@ -108,13 +108,14 @@ def test_exports(client, logistique, stock):
 
     lignes = feuille(client.get("/api/exports/stock-pdv", headers=logistique))
     assert lignes[0][:2] == ["Numéro", "Point de vente"]
-    assert ["100", "PDV CENT", None, "Oui", 1, 0, 1, 0, None] in lignes
+    # Stock, dont satellite, dont TNT, dont nus, dont sans numéro, vendus, stock de départ, situation du.
+    assert ["100", "PDV CENT", None, "Oui", 1, 1, 0, 0, 0, 1, 0, None] in lignes
 
     lignes = feuille(client.get("/api/exports/decodeurs", headers=logistique))
     assert len(lignes) == 5
     # Les numéros sortent en texte : Excel ne les passera pas en notation scientifique.
     vendu = next(l for l in lignes if l[0] == A)
-    assert isinstance(vendu[0], str) and vendu[2] == "Vendu" and vendu[5] == "PDV CENT"
+    assert isinstance(vendu[0], str) and vendu[2:4] == ["Satellite", "Vendu"] and vendu[6] == "PDV CENT"
     assert len(feuille(client.get("/api/exports/decodeurs", headers=logistique, params={"etat": "VENDU"}))) == 2
 
     lignes = feuille(client.get("/api/exports/ecarts", headers=logistique))

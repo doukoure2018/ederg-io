@@ -55,8 +55,10 @@ export default function TableRecrutements({ recrutements, avecRapport = false, o
                   <span className="pastille gris">Vendu sur le stock de départ</span>
                 ) : r.avant_stock_depart ? (
                   <span className="pastille gris">Vendu avant le stock de départ</span>
+                ) : r.echange && !r.ecart ? (
+                  <span className="pastille gris">{r.decodeur_id ? 'Échange — décodeur nu sorti du stock' : 'Échange de décodeur'}</span>
                 ) : r.tnt && !r.ecart ? (
-                  <span className="pastille gris">Recrutement TNT</span>
+                  <span className="pastille gris">{r.decodeur_id ? 'Recrutement TNT — sorti du stock' : 'Recrutement TNT'}</span>
                 ) : (
                   <PastilleEcart code={r.ecart} />
                 )}

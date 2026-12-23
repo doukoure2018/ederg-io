@@ -1,6 +1,6 @@
 import re
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
@@ -145,6 +145,8 @@ class EntrepotLu(BaseModel):
     actif: bool
     en_stock: int
     reserves: int
+    # Le même stock, type par type : {"SAT": {"en_stock": 80, "reserves": 2}, "TNT": …, "NU": …}
+    par_type: dict[str, dict[str, int]] = {}
 
 
 class EntrepotCreation(BaseModel):
@@ -168,6 +170,9 @@ class PdvLu(BaseModel):
     actif: bool
     vad: bool = False
     stock: int  # tout ce que le point de vente détient : décodeurs numérotés + reste du stock de départ
+    # Dans `stock`, les décodeurs TNT et nus ; le reste est du satellite.
+    stock_tnt: int = 0
+    stock_nu: int = 0
     vendus: int
     sans_numero: int = 0  # dans `stock`, la part qui vient du stock de départ
     stock_depart: int = 0
@@ -219,16 +224,25 @@ class PdvImportBilan(BaseModel):
 
 
 class EntreeStock(BaseModel):
-    """Livraison reçue : on saisit seulement le nombre de décodeurs."""
+    """Livraison reçue : on saisit le nombre de décodeurs de chaque type. `quantite` est le satellite."""
 
-    quantite: int = Field(ge=1, le=100_000)
+    quantite: int = Field(default=0, ge=0, le=100_000)
+    quantite_tnt: int = Field(default=0, ge=0, le=100_000)
+    quantite_nu: int = Field(default=0, ge=0, le=100_000)
     commentaire: Annotated[str | None, Field(max_length=255), AfterValidator(_nettoyer_optionnel)] = None
+
+    def par_type(self) -> dict[str, int]:
+        return {"SAT": self.quantite, "TNT": self.quantite_tnt, "NU": self.quantite_nu}
+
+
+TypeDecodeur = Literal["SAT", "TNT", "NU"]
 
 
 class RetraitStock(BaseModel):
     """Correction à la baisse (erreur de saisie, casse, perte). Le motif est obligatoire."""
 
     quantite: int = Field(ge=1, le=100_000)
+    type: TypeDecodeur = "SAT"
     motif: Annotated[str, AfterValidator(_nettoyer), Field(min_length=3, max_length=255)]
 
 
@@ -236,6 +250,7 @@ class MouvementEntrepotLu(BaseModel):
     id: int
     cree_le: datetime
     type: str
+    type_decodeur: str = "SAT"
     quantite: int
     commande_id: int | None
     acteur: str | None
@@ -251,6 +266,7 @@ class DecodeurLu(BaseModel):
     id: int
     numero: str
     numero_carte: str | None
+    type: str = "SAT"
     etat: str
     entrepot: LieuCourt | None
     pdv: LieuCourt | None
@@ -364,6 +380,7 @@ class RecrutementLu(BaseModel):
     sur_stock_depart: bool = False
     avant_stock_depart: bool = False
     tnt: bool = False
+    echange: bool = False
     traite_le: datetime | None
     traite_par: str | None
     note: str | None
@@ -379,12 +396,20 @@ class TraitementEcart(BaseModel):
 class CommandeCreation(BaseModel):
     pdv_id: int
     entrepot_id: int
-    quantite: int = Field(ge=1, le=500)
+    # Quantité de chaque type ; `quantite` est le satellite. Il en faut au moins un en tout.
+    quantite: int = Field(default=0, ge=0, le=500)
+    quantite_tnt: int = Field(default=0, ge=0, le=500)
+    quantite_nu: int = Field(default=0, ge=0, le=500)
     commentaire: Annotated[str | None, Field(max_length=255), AfterValidator(_nettoyer_optionnel)] = None
+
+    def par_type(self) -> dict[str, int]:
+        return {"SAT": self.quantite, "TNT": self.quantite_tnt, "NU": self.quantite_nu}
 
 
 class Scan(BaseModel):
     numero: str = Field(max_length=60)
+    # « NU » quand on scanne des décodeurs nus : leur numéro ressemble à celui d'un satellite.
+    type: Literal["SAT", "NU"] | None = None
 
 
 class Motif(BaseModel):
@@ -402,6 +427,7 @@ class DecodeurScanne(BaseModel):
     id: int
     numero: str
     numero_carte: str | None
+    type: str = "SAT"
     scanne_le: datetime
     scanne_par: str | None
 
@@ -411,6 +437,8 @@ class CommandeLue(BaseModel):
     statut: str
     quantite: int
     scannes: int
+    # Type par type : {"SAT": {"demandes": 20, "scannes": 18}, "TNT": …, "NU": …}
+    par_type: dict[str, dict[str, int]] = {}
     pdv: PdvCourt
     entrepot: LieuCourt
     commentaire: str | None
@@ -439,6 +467,9 @@ class StockGlobal(BaseModel):
     reserves: int
     chez_pdv: int
     vendus: int
+    # Les mêmes stocks, type par type : {"SAT": 181, "TNT": 0, "NU": 0}
+    en_entrepot_par_type: dict[str, int] = {}
+    chez_pdv_par_type: dict[str, int] = {}
 
 
 class AFaire(BaseModel):
@@ -463,6 +494,9 @@ class AlerteEntrepot(BaseModel):
     id: int
     nom: str
     en_stock: int
+    par_type: dict[str, int] = {}
+    # Types que l'entrepôt a déjà reçus et dont le stock est au seuil ou en dessous.
+    types_bas: list[str] = []
 
 
 class JourActivite(BaseModel):

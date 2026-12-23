@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api, formatNombre, messageErreur, type Entrepot } from '../api'
+import StockParType from '../components/StockParType'
 import Modale from '../components/Modale'
 
 export default function Entrepots() {
@@ -81,6 +82,9 @@ export default function Entrepots() {
                     <td data-libelle="Localité">{e.localite ?? '—'}</td>
                     <td data-libelle="Disponibles" className="nombre">
                       {formatNombre.format(e.en_stock)}
+                      <div className="petit-texte">
+                        <StockParType quantites={{ SAT: e.par_type.SAT.en_stock, TNT: e.par_type.TNT.en_stock, NU: e.par_type.NU.en_stock }} />
+                      </div>
                     </td>
                     <td data-libelle="Réservés" className="nombre">
                       {formatNombre.format(e.reserves)}

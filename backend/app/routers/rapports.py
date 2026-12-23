@@ -91,15 +91,26 @@ def _rapprocher(db: Session, import_: ImportRapport, rapport: RapportLu, acteur:
     deja = ventes_sur_depart(db)
     restants = {p.id: max(0, p.stock_depart - deja.get(p.id, 0)) for p in pdvs.values()}
 
+    detenus = {
+        (pdv_id, type_decodeur): nombre
+        for pdv_id, type_decodeur, nombre in db.execute(
+            select(Decodeur.pdv_id, Decodeur.type, func.count())
+            .where(Decodeur.etat == CHEZ_PDV, Decodeur.type.in_(("TNT", "NU")))
+            .group_by(Decodeur.pdv_id, Decodeur.type)
+        )
+    }
+
     resultats = []
     for recrue in rapport.recrues:
         pdv = pdvs.get(recrue.numdist)
         decodeur = decodeurs.get(recrue.numcarte)
         ecart, stock_modifie, sur_stock_depart, avant_stock_depart = None, False, False, False
-        if decodeur is None and recrue.tnt:
-            # Recrutement TNT : compté à part. Le stock de départ est fait de décodeurs satellite, il n'est
-            # pas consommé ; et un terminal TNT jamais scanné n'est pas un écart.
-            pass
+        if decodeur is None and (recrue.tnt or recrue.echange):
+            # TNT et échange : le stock de départ est fait de décodeurs satellite, il n'est pas consommé.
+            # C'est un écart seulement si le point de vente détient des décodeurs de ce type : l'un d'eux
+            # aurait dû sortir. Sinon ce type n'est pas suivi chez lui et la ligne est seulement comptée.
+            if pdv and detenus.get((pdv.id, "NU" if recrue.echange else "TNT"), 0) > 0:
+                ecart = "CARTE_INCONNUE"
         elif decodeur is None:
             jour = recrue.date_vente.date() if recrue.date_vente else import_.date_debut
             if pdv and pdv.stock_depart_le and jour < pdv.stock_depart_le:
@@ -120,7 +131,7 @@ def _rapprocher(db: Session, import_: ImportRapport, rapport: RapportLu, acteur:
                     type="VENTE",
                     pdv_id=decodeur.pdv_id,
                     acteur_id=acteur.id,
-                    commentaire=f"Rapport du {_periode(import_)} — abonné {recrue.numabo}",
+                    commentaire=f"Rapport du {_periode(import_)} — {'échange, ' if recrue.echange else ''}abonné {recrue.numabo}",
                 )
             )
             if pdv is None:
@@ -148,6 +159,7 @@ def _rapprocher(db: Session, import_: ImportRapport, rapport: RapportLu, acteur:
                 sur_stock_depart=sur_stock_depart,
                 avant_stock_depart=avant_stock_depart,
                 tnt=recrue.tnt,
+                echange=recrue.echange,
                 ecart=ecart,
             )
         )
@@ -263,9 +275,9 @@ async def importer(
             )
 
     ecarts = Counter(r.ecart for r in recrutements if r.ecart)
-    satellite = [r for r in recrutements if not r.tnt]
+    satellite = [r for r in recrutements if not r.tnt and not r.echange]
     import_.nb_recrutements = len(satellite)
-    import_.nb_recrutements_tnt = len(recrutements) - len(satellite)
+    import_.nb_recrutements_tnt = sum(1 for r in recrutements if r.tnt and not r.echange)
     import_.nb_ecarts = sum(ecarts.values())
     import_.nb_rapproches = sum(1 for r in satellite if not r.ecart)
     bilan = ImportBilan(
@@ -475,6 +487,7 @@ def _recrutements(db: Session, *filtres) -> list[RecrutementLu]:
             sur_stock_depart=r.sur_stock_depart,
             avant_stock_depart=r.avant_stock_depart,
             tnt=r.tnt,
+            echange=r.echange,
             traite_le=r.traite_le,
             traite_par=traite_par,
             note=r.note,

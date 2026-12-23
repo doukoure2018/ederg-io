@@ -23,6 +23,8 @@ class StockPdv:
     numerotes: int = 0  # décodeurs suivis par numéro, encore chez le point de vente
     sans_numero: int = 0  # reste du stock de départ
     vendus: int = 0  # décodeurs numérotés vendus + ventes imputées au stock de départ
+    tnt: int = 0  # dans `numerotes`, les décodeurs TNT
+    nu: int = 0  # dans `numerotes`, les décodeurs nus
 
     @property
     def stock(self) -> int:
@@ -48,12 +50,14 @@ def stocks_pdv(db: Session) -> dict[int, StockPdv]:
     """Tous les points de vente qui détiennent ou ont détenu quelque chose."""
     chez_pdv, vendu = EtatDecodeur.CHEZ_PDV.value, EtatDecodeur.VENDU.value
     numerotes = {
-        pdv_id: (int(stock), int(vendus))
-        for pdv_id, stock, vendus in db.execute(
+        pdv_id: (int(stock), int(vendus), int(tnt), int(nu))
+        for pdv_id, stock, vendus, tnt, nu in db.execute(
             select(
                 Decodeur.pdv_id,
                 func.sum(case((Decodeur.etat == chez_pdv, 1), else_=0)),
                 func.sum(case((Decodeur.etat == vendu, 1), else_=0)),
+                func.sum(case(((Decodeur.etat == chez_pdv) & (Decodeur.type == "TNT"), 1), else_=0)),
+                func.sum(case(((Decodeur.etat == chez_pdv) & (Decodeur.type == "NU"), 1), else_=0)),
             )
             .where(Decodeur.etat.in_([chez_pdv, vendu]), Decodeur.pdv_id.is_not(None))
             .group_by(Decodeur.pdv_id)
@@ -63,9 +67,11 @@ def stocks_pdv(db: Session) -> dict[int, StockPdv]:
     consommes = ventes_sur_depart(db)
     return {
         pdv_id: StockPdv(
-            numerotes=numerotes.get(pdv_id, (0, 0))[0],
+            numerotes=numerotes.get(pdv_id, (0, 0, 0, 0))[0],
+            tnt=numerotes.get(pdv_id, (0, 0, 0, 0))[2],
+            nu=numerotes.get(pdv_id, (0, 0, 0, 0))[3],
             sans_numero=max(0, departs.get(pdv_id, 0) - consommes.get(pdv_id, 0)),
-            vendus=numerotes.get(pdv_id, (0, 0))[1] + consommes.get(pdv_id, 0),
+            vendus=numerotes.get(pdv_id, (0, 0, 0, 0))[1] + consommes.get(pdv_id, 0),
         )
         for pdv_id in set(numerotes) | set(departs) | set(consommes)
     }

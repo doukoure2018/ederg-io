@@ -15,9 +15,11 @@ from app.models import (
     Parametre,
     PointDeVente,
     RapportLigne,
+    MouvementEntrepot,
     Recrutement,
 )
-from app.routers.entrepots import compteurs
+from app.routers.entrepots import compteurs_par_type
+from app.types_decodeur import TYPES
 from app.stock_pdv import stocks_pdv, ventes_sur_depart
 from app.schemas import (
     ActivitePdv,
@@ -160,7 +162,8 @@ def tableau_de_bord(db: Db, _: Gestionnaire, jours: Annotated[int, Query(ge=1, l
     debut = aujourd_hui - timedelta(days=jours)
 
     etats = dict(db.execute(select(Decodeur.etat, func.count()).group_by(Decodeur.etat)).all())
-    par_entrepot = compteurs(db)
+    stock_par_type = compteurs_par_type(db)
+    par_entrepot = {e: (sum(d for d, _ in t.values()), sum(r for _, r in t.values())) for e, t in stock_par_type.items()}
     par_pdv = stocks_pdv(db)
     stock = StockGlobal(
         en_entrepot=sum(libres for libres, _ in par_entrepot.values()),
@@ -168,6 +171,12 @@ def tableau_de_bord(db: Db, _: Gestionnaire, jours: Annotated[int, Query(ge=1, l
         # Décodeurs numérotés et reste du stock de départ, confondus.
         chez_pdv=sum(s.stock for s in par_pdv.values()),
         vendus=sum(s.vendus for s in par_pdv.values()),
+        en_entrepot_par_type={t: sum(e.get(t, (0, 0))[0] for e in stock_par_type.values()) for t in TYPES},
+        chez_pdv_par_type={
+            "SAT": sum(s.stock - s.tnt - s.nu for s in par_pdv.values()),
+            "TNT": sum(s.tnt for s in par_pdv.values()),
+            "NU": sum(s.nu for s in par_pdv.values()),
+        },
     )
 
     commandes = dict(
@@ -220,11 +229,16 @@ def tableau_de_bord(db: Db, _: Gestionnaire, jours: Annotated[int, Query(ge=1, l
         key=lambda a: (a.stock, -a.ventes_periode, a.nom),
     )[:100]
 
-    entrepots_bas = [
-        AlerteEntrepot(id=e.id, nom=e.nom, en_stock=par_entrepot.get(e.id, (0, 0))[0])
-        for e in db.scalars(select(Entrepot).where(Entrepot.actif).order_by(Entrepot.nom))
-        if par_entrepot.get(e.id, (0, 0))[0] <= seuils.seuil_entrepot
-    ]
+    # Un type n'est surveillé que dans les entrepôts qui en ont déjà reçu : sinon tous seraient en alerte TNT.
+    recus = set(db.execute(select(MouvementEntrepot.entrepot_id, MouvementEntrepot.type_decodeur).distinct()).all())
+    entrepots_bas = []
+    for e in db.scalars(select(Entrepot).where(Entrepot.actif).order_by(Entrepot.nom)):
+        libres = {t: stock_par_type.get(e.id, {}).get(t, (0, 0))[0] for t in TYPES}
+        types_bas = [t for t in TYPES if (e.id, t) in recus and libres[t] <= seuils.seuil_entrepot]
+        if sum(libres.values()) <= seuils.seuil_entrepot or types_bas:
+            entrepots_bas.append(
+                AlerteEntrepot(id=e.id, nom=e.nom, en_stock=sum(libres.values()), par_type=libres, types_bas=types_bas)
+            )
 
     reabos = dict(
         db.execute(

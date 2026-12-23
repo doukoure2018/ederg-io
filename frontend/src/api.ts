@@ -28,6 +28,15 @@ export interface UtilisateurAvecMotDePasse {
   mot_de_passe_temporaire: string
 }
 
+/** Les trois types de décodeur suivis en stock. Un « nu » est un décodeur seul, sorti lors d'un échange. */
+export type TypeDecodeur = 'SAT' | 'TNT' | 'NU'
+export const TYPES_DECODEUR: { cle: TypeDecodeur; libelle: string; pluriel: string }[] = [
+  { cle: 'SAT', libelle: 'Satellite', pluriel: 'satellite' },
+  { cle: 'TNT', libelle: 'TNT', pluriel: 'TNT' },
+  { cle: 'NU', libelle: 'Nu', pluriel: 'nus' },
+]
+export const LIBELLE_TYPE: Record<TypeDecodeur, string> = { SAT: 'Satellite', TNT: 'TNT', NU: 'Nu' }
+
 export interface Entrepot {
   id: number
   nom: string
@@ -35,6 +44,8 @@ export interface Entrepot {
   actif: boolean
   en_stock: number
   reserves: number
+  /** Le même stock, type par type. */
+  par_type: Record<TypeDecodeur, { en_stock: number; reserves: number }>
 }
 
 export interface PointDeVente {
@@ -47,6 +58,9 @@ export interface PointDeVente {
   vad: boolean
   /** Tout ce que le point de vente détient : décodeurs numérotés + reste du stock de départ. */
   stock: number
+  /** Dans `stock`, les décodeurs TNT et nus ; le reste est du satellite. */
+  stock_tnt: number
+  stock_nu: number
   vendus: number
   sans_numero: number
   stock_depart: number
@@ -66,6 +80,7 @@ export interface Decodeur {
   id: number
   numero: string
   numero_carte: string | null
+  type: TypeDecodeur
   etat: EtatDecodeur
   entrepot: { id: number; nom: string } | null
   pdv: { id: number; nom: string } | null
@@ -90,6 +105,7 @@ export interface MouvementEntrepot {
   id: number
   cree_le: string
   type: 'ENTREE' | 'RETRAIT' | 'SORTIE'
+  type_decodeur: TypeDecodeur
   quantite: number
   commande_id: number | null
   acteur: string | null
@@ -175,6 +191,7 @@ export interface Recrutement {
   sur_stock_depart: boolean
   avant_stock_depart: boolean
   tnt: boolean
+  echange: boolean
   traite_le: string | null
   traite_par: string | null
   note: string | null
@@ -248,6 +265,7 @@ export interface Commande {
   statut: StatutCommande
   quantite: number
   scannes: number
+  par_type: Record<TypeDecodeur, { demandes: number; scannes: number }>
   pdv: { id: number; numero: string | null; nom: string; localite: string | null }
   entrepot: { id: number; nom: string }
   commentaire: string | null
@@ -258,7 +276,7 @@ export interface Commande {
   prepare_le: string | null
   cloture_par: string | null
   cloture_le: string | null
-  decodeurs: { id: number; numero: string; numero_carte: string | null; scanne_le: string; scanne_par: string | null }[] | null
+  decodeurs: { id: number; numero: string; numero_carte: string | null; type: TypeDecodeur; scanne_le: string; scanne_par: string | null }[] | null
 }
 
 export const formatDate = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
@@ -373,7 +391,14 @@ export async function telecharger(chemin: string): Promise<void> {
 export interface TableauDeBord {
   jours: number
   seuils: { seuil_pdv: number; seuil_entrepot: number }
-  stock: { en_entrepot: number; reserves: number; chez_pdv: number; vendus: number }
+  stock: {
+    en_entrepot: number
+    reserves: number
+    chez_pdv: number
+    vendus: number
+    en_entrepot_par_type: Record<TypeDecodeur, number>
+    chez_pdv_par_type: Record<TypeDecodeur, number>
+  }
   a_faire: {
     commandes_a_preparer: number
     commandes_a_valider: number
@@ -390,7 +415,7 @@ export interface TableauDeBord {
     ventes_periode: number
     commande_en_cours: boolean
   }[]
-  entrepots_stock_bas: { id: number; nom: string; en_stock: number }[]
+  entrepots_stock_bas: { id: number; nom: string; en_stock: number; par_type: Record<TypeDecodeur, number>; types_bas: TypeDecodeur[] }[]
   activite: { import_id: number; jour: string; recrutements: number; reabonnements: number; ecarts: number }[]
   meilleurs_pdvs: {
     numdist: string

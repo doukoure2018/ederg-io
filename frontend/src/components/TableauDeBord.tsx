@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { api, formatNombre, jour, messageErreur, type TableauDeBord as Donnees } from '../api'
+import { api, formatNombre, jour, LIBELLE_TYPE, messageErreur, TYPES_DECODEUR, type TableauDeBord as Donnees, type TypeDecodeur } from '../api'
 import { useAuth } from '../auth'
 import BoutonExport from './BoutonExport'
 import { Anneau, BarresJours } from './Graphiques'
@@ -73,8 +73,8 @@ export default function TableauDeBord() {
       </div>
 
       <div className="grille">
-        <Tuile icone="entrepots" vers="/entrepots" libelle="Disponibles en entrepôt" valeur={stock.en_entrepot} detail={`${formatNombre.format(stock.reserves)} réservés pour une commande`} />
-        <Tuile icone="pdv" vers="/points-de-vente" libelle="Chez les points de vente" valeur={stock.chez_pdv} detail="stock de départ et livraisons" />
+        <Tuile icone="entrepots" vers="/entrepots" libelle="Disponibles en entrepôt" valeur={stock.en_entrepot} detail={`${parType(stock.en_entrepot_par_type)} · ${formatNombre.format(stock.reserves)} réservés`} />
+        <Tuile icone="pdv" vers="/points-de-vente" libelle="Chez les points de vente" valeur={stock.chez_pdv} detail={parType(stock.chez_pdv_par_type)} />
         <Tuile icone="tendance" vers="/rapports" libelle={`Recrutements sur ${jours} j`} valeur={recrutements} detail={`${donnees.activite.length} rapport${donnees.activite.length > 1 ? 's' : ''} importé${donnees.activite.length > 1 ? 's' : ''}`} />
         <Tuile icone="decodeurs" vers="/decodeurs" libelle="Vendus" valeur={stock.vendus} detail="depuis la mise en service" />
       </div>
@@ -154,8 +154,10 @@ export default function TableauDeBord() {
       </p>
       {donnees.entrepots_stock_bas.map((e) => (
         <p key={e.id} className="alerte ambre">
-          Entrepôt <Link to={`/entrepots/${e.id}`}>{e.nom}</Link> : {formatNombre.format(e.en_stock)} décodeur
-          {e.en_stock > 1 ? 's' : ''} disponible{e.en_stock > 1 ? 's' : ''}.
+          Entrepôt <Link to={`/entrepots/${e.id}`}>{e.nom}</Link> :{' '}
+          {e.types_bas.length > 0 && e.types_bas.length < 3
+            ? e.types_bas.map((t) => `${LIBELLE_TYPE[t]} ${formatNombre.format(e.par_type[t])}`).join(', ') + ' disponible(s).'
+            : `${formatNombre.format(e.en_stock)} décodeur${e.en_stock > 1 ? 's' : ''} disponible${e.en_stock > 1 ? 's' : ''}.`}
         </p>
       ))}
       {donnees.pdvs_stock_bas.length === 0 ? (
@@ -290,6 +292,13 @@ export default function TableauDeBord() {
       )}
     </>
   )
+}
+
+/** « Satellite 181, TNT 4, Nu 2 » — les types à zéro sont passés sous silence, sauf le satellite. */
+function parType(quantites: Record<TypeDecodeur, number>) {
+  return TYPES_DECODEUR.filter((t) => t.cle === 'SAT' || quantites[t.cle] > 0)
+    .map((t) => `${t.libelle} ${formatNombre.format(quantites[t.cle])}`)
+    .join(', ')
 }
 
 function Tuile(props: { libelle: string; valeur: number | string; icone: NomIcone; vers: string; detail?: string }) {

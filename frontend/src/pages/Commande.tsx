@@ -7,7 +7,9 @@ import {
   LIBELLE_STATUT_COMMANDE,
   messageErreur,
   type Commande as CommandeType,
+  TYPES_DECODEUR,
 } from '../api'
+import { PastilleType } from '../components/StockParType'
 import { useAuth } from '../auth'
 import Camera, { cameraDisponible, lirePhoto, reduirePhoto } from '../components/Camera'
 import Modale from '../components/Modale'
@@ -82,6 +84,13 @@ export default function Commande() {
         <strong>{commande.pdv.nom}</strong>
         {commande.pdv.localite && ` (${commande.pdv.localite})`}, depuis l’entrepôt <strong>{commande.entrepot.nom}</strong>.
       </p>
+      {mixte(commande) && (
+        <p className="muet">
+          {TYPES_DECODEUR.filter((t) => commande.par_type[t.cle].demandes > 0)
+            .map((t) => `${commande.par_type[t.cle].demandes} ${t.cle === 'NU' && commande.par_type.NU.demandes === 1 ? 'nu' : t.pluriel}`)
+            .join(', ')}
+        </p>
+      )}
       {commande.commentaire && <p className="muet">« {commande.commentaire} »</p>}
 
       {erreur && (
@@ -135,6 +144,7 @@ export default function Commande() {
             {decodeurs.map((d) => (
               <li key={d.id}>
                 <code>{d.numero}</code>
+                {mixte(commande) && <PastilleType type={d.type} />}
                 {d.numero_carte && <span className="muet">carte {d.numero_carte}</span>}
               </li>
             ))}
@@ -185,6 +195,11 @@ export default function Commande() {
   )
 }
 
+/** Vrai dès que la commande comporte autre chose que du satellite : on montre alors le détail par type. */
+function mixte(commande: CommandeType) {
+  return commande.par_type.TNT.demandes > 0 || commande.par_type.NU.demandes > 0
+}
+
 function Preparation(props: {
   commande: CommandeType
   onChange: (c: CommandeType) => void
@@ -200,6 +215,10 @@ function Preparation(props: {
 
   const reste = commande.quantite - commande.scannes
   const complete = reste === 0
+  // Un décodeur nu porte un numéro de la même série qu'un satellite : c'est le préparateur qui l'annonce.
+  const avecNus = commande.par_type.NU.demandes > 0
+  const [nus, setNus] = useState(avecNus && commande.par_type.SAT.demandes === 0)
+  const type = avecNus && nus ? 'NU' : undefined
   const decodeurs = commande.decodeurs ?? []
 
   const scanner = useCallback(
@@ -211,7 +230,7 @@ function Preparation(props: {
       try {
         const maj = await api<CommandeType>(`/api/commandes/${commande.id}/scans`, {
           method: 'POST',
-          body: { numero: valeur },
+          body: { numero: valeur, type },
         })
         onChange(maj)
         setRetour({ ok: true, texte: `${valeur} ajouté.` })
@@ -223,7 +242,7 @@ function Preparation(props: {
         enCours.current = false
       }
     },
-    [commande.id, onChange],
+    [commande.id, onChange, type],
   )
 
   // Planche d'étiquettes : une photo, tous les codes-barres lus d'un coup, puis contrôle avant l'ajout.
@@ -292,7 +311,7 @@ function Preparation(props: {
     for (const [i, numero] of choisis.entries()) {
       setAjout(`${i + 1} / ${choisis.length}`)
       try {
-        onChange(await api<CommandeType>(`/api/commandes/${commande.id}/scans`, { method: 'POST', body: { numero } }))
+        onChange(await api<CommandeType>(`/api/commandes/${commande.id}/scans`, { method: 'POST', body: { numero, type } }))
         ajoutes += 1
       } catch (e) {
         const motif = messageErreur(e).replace(numero, '').replace(/\s+/g, ' ')
@@ -348,8 +367,34 @@ function Preparation(props: {
         <span style={{ width: `${(commande.scannes / commande.quantite) * 100}%` }} />
       </div>
 
+      {mixte(commande) && (
+        <p className="compteurs-types">
+          {TYPES_DECODEUR.filter((t) => commande.par_type[t.cle].demandes > 0).map((t) => {
+            const c = commande.par_type[t.cle]
+            return (
+              <span key={t.cle} className={c.scannes >= c.demandes ? 'fait' : undefined}>
+                {t.libelle} <strong>{c.scannes} / {c.demandes}</strong>
+              </span>
+            )
+          })}
+        </p>
+      )}
+
       {!complete && (
         <>
+          {avecNus && commande.par_type.SAT.demandes > 0 && (
+            <div className="segments" role="group" aria-label="Type des décodeurs que je scanne">
+              <button type="button" className={nus ? '' : 'actif'} aria-pressed={!nus} onClick={() => setNus(false)}>
+                Je scanne des satellites
+              </button>
+              <button type="button" className={nus ? 'actif' : ''} aria-pressed={nus} onClick={() => setNus(true)}>
+                Je scanne des décodeurs nus
+              </button>
+            </div>
+          )}
+          {commande.par_type.TNT.demandes > 0 && (
+            <p className="muet petit-texte">Les décodeurs TNT (numéro en 613) sont reconnus tout seuls.</p>
+          )}
           {camera && <Camera onCode={scanner} onErreur={erreurCamera} />}
           <form className="saisie-scan" onSubmit={soumettre}>
             <input
@@ -470,6 +515,7 @@ function Preparation(props: {
             {decodeurs.map((d) => (
               <li key={d.id}>
                 <code>{d.numero}</code>
+                {mixte(commande) && <PastilleType type={d.type} />}
                 <button className="bouton discret petit" onClick={() => retirer(d.id, d.numero)}>
                   Retirer
                 </button>

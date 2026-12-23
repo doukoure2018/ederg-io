@@ -156,6 +156,7 @@ class Decodeur(Base):
         CheckConstraint(
             "etat IN ('RESERVE', 'CHEZ_PDV', 'VENDU', 'RETIRE')", name="ck_decodeurs_etat"
         ),
+        CheckConstraint("type IN ('SAT', 'TNT', 'NU')", name="ck_decodeurs_type"),
         Index("ix_decodeurs_entrepot_etat", "entrepot_id", "etat"),
         Index("ix_decodeurs_pdv_etat", "pdv_id", "etat"),
     )
@@ -165,6 +166,8 @@ class Decodeur(Base):
     numero: Mapped[str] = mapped_column(String(30), unique=True)
     # Second numéro facultatif : le rapport Canal+ peut désigner le décodeur par l'un ou l'autre.
     numero_carte: Mapped[str | None] = mapped_column(String(30), unique=True)
+    # SAT, TNT ou NU (décodeur seul, sorti lors d'un échange) : fixé au scan de la commande.
+    type: Mapped[str] = mapped_column(String(3), default="SAT", server_default="SAT")
     etat: Mapped[str] = mapped_column(String(20), default=EtatDecodeur.RESERVE.value)
     entrepot_id: Mapped[int | None] = mapped_column(ForeignKey("entrepots.id"))
     pdv_id: Mapped[int | None] = mapped_column(ForeignKey("points_de_vente.id"))
@@ -200,6 +203,7 @@ class MouvementEntrepot(Base):
     __tablename__ = "mouvements_entrepot"
     __table_args__ = (
         CheckConstraint("type IN ('ENTREE', 'RETRAIT', 'SORTIE')", name="ck_mouvements_entrepot_type"),
+        CheckConstraint("type_decodeur IN ('SAT', 'TNT', 'NU')", name="ck_mouvements_entrepot_type_decodeur"),
         CheckConstraint(
             "(type = 'ENTREE' AND quantite > 0) OR (type <> 'ENTREE' AND quantite < 0)",
             name="ck_mouvements_entrepot_signe",
@@ -210,6 +214,8 @@ class MouvementEntrepot(Base):
     cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)
     entrepot_id: Mapped[int] = mapped_column(ForeignKey("entrepots.id"), index=True)
     type: Mapped[str] = mapped_column(String(10))
+    # Le stock d'un entrepôt est tenu séparément pour chaque type de décodeur.
+    type_decodeur: Mapped[str] = mapped_column(String(3), default="SAT", server_default="SAT")
     quantite: Mapped[int] = mapped_column(Integer)
     commande_id: Mapped[int | None] = mapped_column(ForeignKey("commandes.id", ondelete="SET NULL"))
     acteur_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
@@ -294,6 +300,8 @@ class Recrutement(Base):
     avant_stock_depart: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # Recrutement du tableau TNT : compté à part, sans effet sur le stock de départ et sans écart.
     tnt: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Échange de décodeur (PAYECH) : sort un décodeur nu du point de vente. Ce n'est pas un recrutement.
+    echange: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     ecart: Mapped[str | None] = mapped_column(String(30), index=True)
     traite_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     traite_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
@@ -309,13 +317,25 @@ class Commande(Base):
             "statut IN ('A_PREPARER', 'PREPAREE', 'VALIDEE', 'REJETEE', 'ANNULEE')", name="ck_commandes_statut"
         ),
         CheckConstraint("quantite > 0", name="ck_commandes_quantite"),
+        CheckConstraint(
+            "quantite_tnt >= 0 AND quantite_nu >= 0 AND quantite_tnt + quantite_nu <= quantite",
+            name="ck_commandes_quantites_par_type",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     pdv_id: Mapped[int] = mapped_column(ForeignKey("points_de_vente.id"), index=True)
     entrepot_id: Mapped[int] = mapped_column(ForeignKey("entrepots.id"))
+    # `quantite` est le total ; le satellite est ce qui reste une fois ôtés le TNT et le nu.
     quantite: Mapped[int] = mapped_column(Integer)
+    quantite_tnt: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    quantite_nu: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     statut: Mapped[str] = mapped_column(String(12), default="A_PREPARER", index=True)
+
+    def demandes(self) -> dict[str, int]:
+        """Quantité demandée de chaque type."""
+        return {"SAT": self.quantite - self.quantite_tnt - self.quantite_nu, "TNT": self.quantite_tnt, "NU": self.quantite_nu}
+
     commentaire: Mapped[str | None] = mapped_column(String(255))
     motif: Mapped[str | None] = mapped_column(String(255))  # raison du rejet ou de l'annulation
     cree_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))

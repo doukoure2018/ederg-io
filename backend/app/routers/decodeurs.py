@@ -7,7 +7,7 @@ from sqlalchemy import func, select, update
 from app.deps import Db, Gestionnaire, erreur, journaliser
 from app.models import Commande, CommandeDecodeur, Decodeur, Entrepot, EtatDecodeur, MouvementStock, PointDeVente, Utilisateur
 from app.fichiers import normaliser_numero
-from app.schemas import CorrectionNumero, DecodeurLu, LieuCourt, MouvementLu, PageDecodeurs, ParametrageConfirme, Retrait
+from app.schemas import CorrectionNumero, TypeDecodeur, DecodeurLu, LieuCourt, MouvementLu, PageDecodeurs, ParametrageConfirme, Retrait
 
 router = APIRouter(prefix="/api/decodeurs", tags=["décodeurs"])
 
@@ -23,6 +23,7 @@ def _lu(
         id=decodeur.id,
         numero=decodeur.numero,
         numero_carte=decodeur.numero_carte,
+        type=decodeur.type,
         etat=decodeur.etat,
         entrepot=LieuCourt(id=decodeur.entrepot_id, nom=entrepot) if decodeur.entrepot_id and entrepot else None,
         pdv=LieuCourt(id=decodeur.pdv_id, nom=pdv) if decodeur.pdv_id and pdv else None,
@@ -43,6 +44,7 @@ def requete_decodeurs(
     du: date | None = None,
     au: date | None = None,
     parametres: bool | None = None,
+    type_decodeur: str | None = None,
 ):
     """Décodeurs avec leur lieu et la commande validée qui les a remis au point de vente.
 
@@ -50,6 +52,8 @@ def requete_decodeurs(
     La même requête sert à la liste et aux exports, pour qu'un export contienne ce que l'écran montre.
     """
     filtres = []
+    if type_decodeur is not None:
+        filtres.append(Decodeur.type == type_decodeur)
     if entrepot_id is not None:
         filtres.append(Decodeur.entrepot_id == entrepot_id)
     if pdv_id is not None:
@@ -89,10 +93,11 @@ def lister(
     du: date | None = None,
     au: date | None = None,
     parametres: bool | None = None,
+    type: TypeDecodeur | None = None,
     page: Annotated[int, Query(ge=1)] = 1,
     taille: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> PageDecodeurs:
-    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au, parametres)
+    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au, parametres, type)
     total = db.scalar(select(func.count()).select_from(requete.subquery()))
     lignes = db.execute(requete.order_by(Decodeur.id.desc()).limit(taille).offset((page - 1) * taille))
     return PageDecodeurs(
@@ -111,13 +116,14 @@ def confirmer_parametrage(
     recherche: str | None = None,
     du: date | None = None,
     au: date | None = None,
+    type: TypeDecodeur | None = None,
 ) -> ParametrageConfirme:
     """Classe comme paramétrés les décodeurs transférés qui répondent aux filtres de l'écran.
 
     `attendus` est le nombre que l'écran affichait : si la liste a changé entre-temps (une commande validée
     pendant l'export), rien n'est classé, sinon des décodeurs jamais exportés seraient rangés avec les autres.
     """
-    requete = requete_decodeurs(None, pdv_id, etat, recherche, True, du, au, parametres=False)
+    requete = requete_decodeurs(None, pdv_id, etat, recherche, True, du, au, parametres=False, type_decodeur=type)
     ids = [d.id for d, *_ in db.execute(requete.with_for_update(of=Decodeur))]
     if len(ids) != attendus:
         raise erreur(

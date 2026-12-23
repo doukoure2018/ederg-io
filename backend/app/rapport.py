@@ -16,6 +16,7 @@ from app.fichiers import cle_entete
 
 COLONNES_REQUISES = ("NUMDIST", "NOMDIST", "NUMABO", "DATE", "CMOUVMT", "CARTICLE", "LARTICLE", "NUMCARTE")
 CODE_RECRUTEMENT = "CREAT"
+CODE_ECHANGE = "PAYECH"
 
 
 def est_tnt(groupe: str | None) -> bool:
@@ -58,6 +59,8 @@ class Recrue:
     date_vente: datetime | None = None
     # Recrutement TNT : compté à part, il ne touche pas au stock des décodeurs satellite.
     tnt: bool = False
+    # Échange de décodeur (PAYECH) : un décodeur nu sort du point de vente. Ce n'est pas un recrutement.
+    echange: bool = False
 
 
 @dataclass
@@ -181,19 +184,21 @@ def analyser(tableau: list[list[str]]) -> RapportLu:
 
 def _recrues(lignes: list[LigneRapport]) -> list[Recrue]:
     """Un recrutement = les lignes CREAT d'un même abonné pour une même carte (offre, taxe, terminal)."""
-    recrues: dict[tuple[str, str], Recrue] = {}
+    recrues: dict[tuple[str, str, bool], Recrue] = {}
     for ligne in lignes:
-        if ligne.cmouvmt != CODE_RECRUTEMENT:
+        if ligne.cmouvmt not in (CODE_RECRUTEMENT, CODE_ECHANGE):
             continue
+        echange = ligne.cmouvmt == CODE_ECHANGE
         recrue = recrues.setdefault(
-            (ligne.numabo, ligne.numcarte),
+            (ligne.numabo, ligne.numcarte, echange),
             Recrue(
-                numdist=ligne.numdist, nomdist=ligne.nomdist, numabo=ligne.numabo, numcarte=ligne.numcarte, tnt=ligne.tnt
+                numdist=ligne.numdist, nomdist=ligne.nomdist, numabo=ligne.numabo, numcarte=ligne.numcarte, tnt=ligne.tnt,
+                echange=echange,
             ),
         )
         if ligne.date_mouvement and (recrue.date_vente is None or ligne.date_mouvement < recrue.date_vente):
             recrue.date_vente = ligne.date_mouvement
         # La ligne du terminal donne le modèle du décodeur ; elle ne sert qu'à l'affichage.
-        if "TERMINAL" in ligne.larticle.upper() or (recrue.tnt and recrue.article is None and ligne.larticle):
+        if "TERMINAL" in ligne.larticle.upper() or ((recrue.tnt or echange) and recrue.article is None and ligne.larticle):
             recrue.article = ligne.larticle
     return list(recrues.values())

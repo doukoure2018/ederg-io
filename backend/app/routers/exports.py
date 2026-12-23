@@ -13,6 +13,7 @@ from sqlalchemy.orm import aliased
 
 from app.deps import Db, Gestionnaire
 from app.fichiers import sans_accents
+from app.schemas import TypeDecodeur
 from app.models import Decodeur, Entrepot, EtatDecodeur, ImportRapport, PointDeVente, Recrutement
 from app.routers.decodeurs import requete_decodeurs
 from app.routers.mensuel import COLONNES, premier_du_mois, rapport_mensuel
@@ -22,6 +23,7 @@ from app.stock_pdv import StockPdv, stocks_pdv
 router = APIRouter(prefix="/api/exports", tags=["exports"])
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+LIBELLE_TYPE = {"SAT": "Satellite", "TNT": "TNT", "NU": "Nu"}
 LIBELLE_ETAT = {
     "RESERVE": "Réservé en entrepôt",
     "CHEZ_PDV": "Chez un point de vente",
@@ -76,7 +78,7 @@ def stock_pdv(db: Db, _: Gestionnaire) -> Response:
     return _classeur(
         "stock_points_de_vente",
         "Stock par point de vente",
-        ["Numéro", "Point de vente", "Localité", "Actif", "Stock", "dont sans numéro", "Vendus", "Stock de départ", "Situation du"],
+        ["Numéro", "Point de vente", "Localité", "Actif", "Stock", "dont satellite", "dont TNT", "dont nus", "dont sans numéro", "Vendus", "Stock de départ", "Situation du"],
         [
             [
                 p.numero,
@@ -84,6 +86,9 @@ def stock_pdv(db: Db, _: Gestionnaire) -> Response:
                 p.localite,
                 "Oui" if p.actif else "Non",
                 stocks.get(p.id, StockPdv()).stock,
+                stocks.get(p.id, StockPdv()).stock - stocks.get(p.id, StockPdv()).tnt - stocks.get(p.id, StockPdv()).nu,
+                stocks.get(p.id, StockPdv()).tnt,
+                stocks.get(p.id, StockPdv()).nu,
                 stocks.get(p.id, StockPdv()).sans_numero,
                 stocks.get(p.id, StockPdv()).vendus,
                 p.stock_depart,
@@ -106,15 +111,16 @@ def decodeurs(
     du: date | None = None,
     au: date | None = None,
     parametres: bool | None = None,
+    type: TypeDecodeur | None = None,
 ) -> Response:
-    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au, parametres)
+    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au, parametres, type)
     lignes = db.execute(requete.order_by(Decodeur.id).limit(200_000))
     return _classeur(
         "decodeurs",
         "Décodeurs",
-        ["Numéro", "N° de carte", "État", "Entrepôt", "N° point de vente", "Point de vente", "Commande n°", "Transféré le", "Paramétré le"],
+        ["Numéro", "N° de carte", "Type", "État", "Entrepôt", "N° point de vente", "Point de vente", "Commande n°", "Transféré le", "Paramétré le"],
         [
-            [d.numero, d.numero_carte, LIBELLE_ETAT.get(d.etat, d.etat), entrepot, p.numero if p else None, p.nom if p else None, commande, le, d.parametre_le]
+            [d.numero, d.numero_carte, LIBELLE_TYPE.get(d.type, d.type), LIBELLE_ETAT.get(d.etat, d.etat), entrepot, p.numero if p else None, p.nom if p else None, commande, le, d.parametre_le]
             for d, entrepot, p, commande, le in lignes
         ],
     )
@@ -132,9 +138,10 @@ def decodeurs_txt(
     du: date | None = None,
     au: date | None = None,
     parametres: bool | None = None,
+    type: TypeDecodeur | None = None,
 ) -> Response:
     """Fichier texte : un numéro de décodeur par ligne, rien d'autre."""
-    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au, parametres)
+    requete = requete_decodeurs(entrepot_id, pdv_id, etat, recherche, transferes, du, au, parametres, type)
     numeros = [d.numero for d, *_ in db.execute(requete.order_by(Decodeur.id).limit(200_000))]
     # Nom du fichier : point de vente choisi, nombre de décodeurs, date. Sans point de vente : « decodeurs ».
     pdv = db.get(PointDeVente, pdv_id) if pdv_id is not None else None

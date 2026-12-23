@@ -168,7 +168,8 @@ def test_nouvelle_situation_et_correction_a_la_main(client, h):
 
     feuille = load_workbook(io.BytesIO(client.get("/api/exports/stock-pdv", headers=h).content)).active
     lignes = {l[0]: l for l in feuille.iter_rows(min_row=2, values_only=True)}
-    assert lignes["111"][4:8] == (5, 5, 0, 5) and lignes["333"][4:8] == (10, 10, 0, 10)
+    # Stock, dont satellite, dont TNT, dont nus, dont sans numéro, vendus, stock de départ.
+    assert lignes["111"][4:11] == (5, 5, 0, 0, 5, 0, 5) and lignes["333"][4:11] == (10, 10, 0, 0, 10, 0, 10)
 
 
 def test_refus(client, h):

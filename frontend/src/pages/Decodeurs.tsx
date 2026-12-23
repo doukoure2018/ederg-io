@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { PastilleType } from '../components/StockParType'
 import { Link } from 'react-router-dom'
 import { api, formatDate, formatNombre, LIBELLE_ETAT, messageErreur, type Decodeur, type PointDeVente } from '../api'
 import BoutonExport from '../components/BoutonExport'
@@ -13,6 +14,7 @@ export default function Decodeurs() {
   const [pdvs, setPdvs] = useState<PointDeVente[]>([])
   const [pdvId, setPdvId] = useState('')
   const [etat, setEtat] = useState('')
+  const [type, setType] = useState('')
   const [du, setDu] = useState('')
   const [au, setAu] = useState('')
   const [recherche, setRecherche] = useState('')
@@ -36,6 +38,7 @@ export default function Decodeurs() {
   const filtres = new URLSearchParams({ transferes: 'true', parametres: String(classes) })
   if (pdvId) filtres.set('pdv_id', pdvId)
   if (etat) filtres.set('etat', etat)
+  if (type) filtres.set('type', type)
   if (du) filtres.set('du', du)
   if (au) filtres.set('au', au)
   if (recherche.trim()) filtres.set('recherche', recherche.trim())
@@ -96,7 +99,7 @@ export default function Decodeurs() {
   }
 
   const pages = resultat ? Math.max(1, Math.ceil(resultat.total / TAILLE)) : 1
-  const filtre = Boolean(pdvId || etat || du || au || recherche.trim())
+  const filtre = Boolean(pdvId || etat || type || du || au || recherche.trim())
 
   return (
     <>
@@ -159,6 +162,12 @@ export default function Decodeurs() {
           <option value="VENDU">Vendus</option>
           <option value="RETIRE">Retirés</option>
         </select>
+        <select aria-label="Type de décodeur" value={type} onChange={(e) => filtrer(setType)(e.target.value)}>
+          <option value="">Tous les types</option>
+          <option value="SAT">Satellite</option>
+          <option value="TNT">TNT</option>
+          <option value="NU">Nus</option>
+        </select>
         <div className="periode">
           <label htmlFor="transferes-du">Transférés du</label>
           <input id="transferes-du" type="date" value={du} max={au || undefined} onChange={(e) => filtrer(setDu)(e.target.value)} />
@@ -193,6 +202,7 @@ export default function Decodeurs() {
               <thead>
                 <tr>
                   <th>Numéro</th>
+                  <th>Type</th>
                   <th>Point de vente</th>
                   <th>Commande</th>
                   <th>Transféré le</th>
@@ -206,6 +216,9 @@ export default function Decodeurs() {
                   <tr key={d.id}>
                     <td data-libelle="Nom">
                       <code>{d.numero}</code>
+                    </td>
+                    <td data-libelle="Type">
+                      <PastilleType type={d.type} />
                     </td>
                     <td data-libelle="Point de vente">
                       {d.pdv ? <Link to={`/points-de-vente/${d.pdv.id}`}>{d.pdv.nom}</Link> : '—'}

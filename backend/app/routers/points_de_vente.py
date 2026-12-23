@@ -40,6 +40,8 @@ def _lu(pdv: PointDeVente, stocks: dict[int, StockPdv]) -> PdvLu:
         actif=pdv.actif,
         vad=pdv.vad,
         stock=stock.stock,
+        stock_tnt=stock.tnt,
+        stock_nu=stock.nu,
         vendus=stock.vendus,
         sans_numero=stock.sans_numero,
         stock_depart=pdv.stock_depart,
