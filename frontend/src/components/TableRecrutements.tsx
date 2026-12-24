@@ -1,3 +1,4 @@
+import Pagine from './Pagination'
 import { Link } from 'react-router-dom'
 import { formatDate, jour, type Recrutement } from '../api'
 import { PastilleEcart } from './BilanImport'
@@ -11,7 +12,9 @@ interface Props {
 
 export default function TableRecrutements({ recrutements, avecRapport = false, onTraiter, onRouvrir }: Props) {
   return (
-    <div className="tableau-defilant">
+    <Pagine lignes={recrutements}>
+{(lignesPage) => (
+<div className="tableau-defilant">
       <table className="tableau">
         <thead>
           <tr>
@@ -28,7 +31,7 @@ export default function TableRecrutements({ recrutements, avecRapport = false, o
           </tr>
         </thead>
         <tbody>
-          {recrutements.map((r) => (
+          {lignesPage.map((r) => (
             <tr key={r.id}>
               {avecRapport && (
                 <td data-libelle="Rapport">
@@ -90,5 +93,7 @@ export default function TableRecrutements({ recrutements, avecRapport = false, o
         </tbody>
       </table>
     </div>
+)}
+</Pagine>
   )
 }

@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { api, formatNombre, jour, LIBELLE_TYPE, messageErreur, TYPES_DECODEUR, type TableauDeBord as Donnees, type TypeDecodeur } from '../api'
+import { api, formatNombre, jour, messageErreur, TYPES_DECODEUR, type Entrepot, type TableauDeBord as Donnees, type TypeDecodeur } from '../api'
 import { useAuth } from '../auth'
 import BoutonExport from './BoutonExport'
 import { Anneau, BarresJours } from './Graphiques'
 import Icone, { type NomIcone } from './Icone'
 import Modale from './Modale'
+import Pagine from './Pagination'
 
 const PERIODES = [7, 30, 90]
 
@@ -15,10 +16,13 @@ export default function TableauDeBord() {
   const [donnees, setDonnees] = useState<Donnees | null>(null)
   const [erreur, setErreur] = useState('')
   const [reglage, setReglage] = useState(false)
+  const [entrepots, setEntrepots] = useState<Entrepot[]>([])
 
   const charger = useCallback(async () => {
     try {
-      setDonnees(await api<Donnees>(`/api/tableau-de-bord?jours=${jours}`))
+      const [tableau, lieux] = await Promise.all([api<Donnees>(`/api/tableau-de-bord?jours=${jours}`), api<Entrepot[]>('/api/entrepots')])
+      setDonnees(tableau)
+      setEntrepots(lieux.filter((e) => e.actif))
       setErreur('')
     } catch (e) {
       setErreur(messageErreur(e))
@@ -72,11 +76,22 @@ export default function TableauDeBord() {
         {selecteur}
       </div>
 
-      <div className="grille">
-        <Tuile icone="entrepots" vers="/entrepots" libelle="Disponibles en entrepôt" valeur={stock.en_entrepot} detail={`${parType(stock.en_entrepot_par_type)} · ${formatNombre.format(stock.reserves)} réservés`} />
-        <Tuile icone="pdv" vers="/points-de-vente" libelle="Chez les points de vente" valeur={stock.chez_pdv} detail={parType(stock.chez_pdv_par_type)} />
-        <Tuile icone="tendance" vers="/rapports" libelle={`Recrutements sur ${jours} j`} valeur={recrutements} detail={`${donnees.activite.length} rapport${donnees.activite.length > 1 ? 's' : ''} importé${donnees.activite.length > 1 ? 's' : ''}`} />
-        <Tuile icone="decodeurs" vers="/decodeurs" libelle="Vendus" valeur={stock.vendus} detail="depuis la mise en service" />
+      <div className="grille tuiles">
+        <Tuile ton="pleine" icone="entrepots" vers="/entrepots" libelle="Disponibles en entrepôt" valeur={stock.en_entrepot}>
+          <PucesTypes quantites={stock.en_entrepot_par_type} />
+          <span className="tuile-detail">{formatNombre.format(stock.reserves)} réservés pour une commande</span>
+        </Tuile>
+        <Tuile ton="menthe" icone="pdv" vers="/points-de-vente" libelle="Chez les points de vente" valeur={stock.chez_pdv}>
+          <PucesTypes quantites={stock.chez_pdv_par_type} />
+        </Tuile>
+        <Tuile ton="ambre" icone="tendance" vers="/rapports" libelle={`Recrutements sur ${jours} j`} valeur={recrutements}>
+          <span className="tuile-detail">
+            {donnees.activite.length} rapport{donnees.activite.length > 1 ? 's' : ''} importé{donnees.activite.length > 1 ? 's' : ''}
+          </span>
+        </Tuile>
+        <Tuile ton="violet" icone="decodeurs" vers="/decodeurs" libelle="Vendus" valeur={stock.vendus}>
+          <span className="tuile-detail">depuis la mise en service</span>
+        </Tuile>
       </div>
 
       <div className="panneaux">
@@ -107,7 +122,33 @@ export default function TableauDeBord() {
         </section>
       </div>
 
-      <div className="panneaux deux">
+      <div className="panneaux">
+        <section className="carte">
+          <div className="carte-titre">
+            <h2>Stock des entrepôts</h2>
+            <button className="bouton discret petit" onClick={() => setReglage(true)}>
+              Régler les seuils
+            </button>
+          </div>
+          <p className="legende-types">
+            {TYPES_DECODEUR.map((t) => (
+              <span key={t.cle}>
+                <i className={`point type-${t.cle.toLowerCase()}`} />
+                {t.libelle}
+              </span>
+            ))}
+            <span className="muet">Stock bas : {seuils.seuil_entrepot} ou moins</span>
+          </p>
+          {entrepots.length === 0 ? (
+            <p className="vide">Aucun entrepôt actif.</p>
+          ) : (
+            <ul className="stock-entrepots">
+              {entrepots.map((e) => (
+                <StockEntrepot key={e.id} entrepot={e} bas={donnees.entrepots_stock_bas.find((b) => b.id === e.id)?.types_bas ?? []} />
+              ))}
+            </ul>
+          )}
+        </section>
         <section className="carte">
           <div className="carte-titre">
             <h2>À faire</h2>
@@ -119,15 +160,71 @@ export default function TableauDeBord() {
             <AFaire vers="/ecarts" libelle="Écarts à traiter" valeur={aFaire.ecarts_a_traiter} attention={aFaire.ecarts_a_traiter > 0} />
           </ul>
         </section>
+      </div>
+
+      <div className="panneaux">
+        <section className="carte">
+          <div className="carte-titre">
+            <h2>Points de vente à réapprovisionner</h2>
+            <span className={donnees.pdvs_stock_bas.length > 0 ? 'pastille ambre' : 'pastille vert'}>{donnees.pdvs_stock_bas.length}</span>
+          </div>
+          <p className="muet petit-texte">
+            Points de vente déjà servis dont le stock est de {seuils.seuil_pdv} décodeur{seuils.seuil_pdv > 1 ? 's' : ''} ou moins.
+          </p>
+          {donnees.pdvs_stock_bas.length === 0 ? (
+            <p className="vide">Aucun point de vente sous le seuil.</p>
+          ) : (
+            <Pagine lignes={donnees.pdvs_stock_bas} taille={10}>
+              {(lignesPage) => (
+                <div className="tableau-defilant">
+                  <table className="tableau">
+                    <thead>
+                      <tr>
+                        <th>Point de vente</th>
+                        <th>Localité</th>
+                        <th className="nombre">Stock</th>
+                        <th className="nombre">Ventes sur {jours} j</th>
+                        <th>Commande</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lignesPage.map((p) => (
+                        <tr key={p.id}>
+                          <td data-libelle="Nom">
+                            <Link to={`/points-de-vente/${p.id}`}>{p.nom}</Link>
+                            {p.numero && <div className="muet petit-texte">N° {p.numero}</div>}
+                          </td>
+                          <td data-libelle="Localité">{p.localite ?? '—'}</td>
+                          <td data-libelle="Stock" className="nombre">
+                            {p.stock === 0 ? <span className="pastille rouge">0</span> : p.stock}
+                          </td>
+                          <td data-libelle={`Ventes sur ${jours} j`} className="nombre">
+                            {p.ventes_periode}
+                          </td>
+                          <td data-libelle="Commande">
+                            {p.commande_en_cours ? <span className="pastille vert">En cours</span> : <span className="muet">Aucune</span>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Pagine>
+          )}
+        </section>
         <section className="carte">
           <div className="carte-titre">
             <h2>Points de vente les plus actifs</h2>
+            <Link to="/performances" className="petit-texte">
+              Tout voir
+            </Link>
           </div>
           {donnees.meilleurs_pdvs.length === 0 ? (
             <p className="vide">Aucune activité sur cette période.</p>
           ) : (
             <ol className="classement">
-              {donnees.meilleurs_pdvs.slice(0, 5).map((p, i) => (
+              {donnees.meilleurs_pdvs.slice(0, 6).map((p, i) => (
                 <li key={p.numdist}>
                   <span className="rang">{i + 1}</span>
                   <span className="classement-nom">
@@ -142,143 +239,54 @@ export default function TableauDeBord() {
         </section>
       </div>
 
-      <div className="section-titre">
-        <h2>Stock bas</h2>
-        <button className="bouton discret petit" onClick={() => setReglage(true)}>
-          Régler les seuils
-        </button>
-      </div>
-      <p className="muet petit-texte">
-        Points de vente déjà servis dont le stock est de {seuils.seuil_pdv} décodeur{seuils.seuil_pdv > 1 ? 's' : ''} ou
-        moins, et entrepôts à {seuils.seuil_entrepot} ou moins.
-      </p>
-      {donnees.entrepots_stock_bas.map((e) => (
-        <p key={e.id} className="alerte ambre">
-          Entrepôt <Link to={`/entrepots/${e.id}`}>{e.nom}</Link> :{' '}
-          {e.types_bas.length > 0 && e.types_bas.length < 3
-            ? e.types_bas.map((t) => `${LIBELLE_TYPE[t]} ${formatNombre.format(e.par_type[t])}`).join(', ') + ' disponible(s).'
-            : `${formatNombre.format(e.en_stock)} décodeur${e.en_stock > 1 ? 's' : ''} disponible${e.en_stock > 1 ? 's' : ''}.`}
-        </p>
-      ))}
-      {donnees.pdvs_stock_bas.length === 0 ? (
-        <p className="muet">Aucun point de vente sous le seuil.</p>
-      ) : (
-        <div className="tableau-defilant">
-          <table className="tableau">
-            <thead>
-              <tr>
-                <th>Point de vente</th>
-                <th>Localité</th>
-                <th className="nombre">Stock</th>
-                <th className="nombre">Ventes sur {jours} j</th>
-                <th>Commande</th>
-              </tr>
-            </thead>
-            <tbody>
-              {donnees.pdvs_stock_bas.map((p) => (
-                <tr key={p.id}>
-                  <td data-libelle="Nom">
-                    <Link to={`/points-de-vente/${p.id}`}>{p.nom}</Link>
-                    {p.numero && <div className="muet petit-texte">N° {p.numero}</div>}
-                  </td>
-                  <td data-libelle="Localité">{p.localite ?? '—'}</td>
-                  <td data-libelle="Stock" className="nombre">
-                    {p.stock === 0 ? <span className="pastille rouge">0</span> : p.stock}
-                  </td>
-                  <td data-libelle={`Ventes sur ${jours} j`} className="nombre">
-                    {p.ventes_periode}
-                  </td>
-                  <td data-libelle="Commande">
-                    {p.commande_en_cours ? <span className="pastille vert">En cours</span> : <span className="muet">Aucune</span>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      <div className="section-titre">
-        <h2>Activité du réseau</h2>
-        <div className="rangee">
+      <section className="carte">
+        <div className="carte-titre">
+          <h2>Activité du réseau</h2>
           <BoutonExport chemin={`/api/exports/activite?debut=${debut}`} />
         </div>
-      </div>
-      {donnees.activite.length === 0 ? (
-        <p className="muet">Aucun rapport importé sur cette période.</p>
-      ) : (
-        <>
-          <div className="tableau-defilant">
-            <table className="tableau">
-              <thead>
-                <tr>
-                  <th>Rapport du</th>
-                  <th className="nombre">Recrutements</th>
-                  <th className="nombre">Réabonnements</th>
-                  <th className="nombre">Écarts</th>
-                </tr>
-              </thead>
-              <tbody>
-                {donnees.activite.slice(0, 10).map((a) => (
-                  <tr key={a.import_id}>
-                    <td data-libelle="Nom">
-                      <Link to={`/rapports/${a.import_id}`}>{jour(a.jour)}</Link>
-                    </td>
-                    <td data-libelle="Recrutements" className="nombre">
-                      {formatNombre.format(a.recrutements)}
-                    </td>
-                    <td data-libelle="Réabonnements" className="nombre">
-                      {formatNombre.format(a.reabonnements)}
-                    </td>
-                    <td data-libelle="Écarts" className="nombre">
-                      {formatNombre.format(a.ecarts)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {donnees.activite.length > 10 && (
-            <p className="muet petit-texte">Les 10 rapports les plus récents sur {donnees.activite.length}.</p>
-          )}
-
-          <h3>Points de vente les plus actifs</h3>
-          <div className="tableau-defilant">
-            <table className="tableau">
-              <thead>
-                <tr>
-                  <th>Point de vente</th>
-                  <th className="nombre">Recrutements</th>
-                  <th className="nombre">Réabonnements</th>
-                  <th className="nombre">Montant TTC (GNF)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {donnees.meilleurs_pdvs.map((p) => (
-                  <tr key={p.numdist}>
-                    <td data-libelle="Nom">
-                      {p.pdv_id ? <Link to={`/points-de-vente/${p.pdv_id}`}>{p.nom}</Link> : <strong>{p.nom}</strong>}
-                      <div className="muet petit-texte">
-                        N° {p.numdist}
-                        {!p.pdv_id && ' · absent de votre liste'}
-                      </div>
-                    </td>
-                    <td data-libelle="Recrutements" className="nombre">
-                      {formatNombre.format(p.recrutements)}
-                    </td>
-                    <td data-libelle="Réabonnements" className="nombre">
-                      {formatNombre.format(p.reabonnements)}
-                    </td>
-                    <td data-libelle="Montant TTC (GNF)" className="nombre">
-                      {formatNombre.format(Math.round(p.montant_ttc))}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
+        {donnees.activite.length === 0 ? (
+          <p className="vide">Aucun rapport importé sur cette période.</p>
+        ) : (
+          <Pagine lignes={donnees.activite} taille={10}>
+            {(lignesPage) => (
+              <div className="tableau-defilant">
+                <table className="tableau">
+                  <thead>
+                    <tr>
+                      <th>Rapport du</th>
+                      <th className="nombre">Recrutements satellite</th>
+                      <th className="nombre">Recrutements TNT</th>
+                      <th className="nombre">Réabonnements</th>
+                      <th className="nombre">Écarts</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lignesPage.map((a) => (
+                      <tr key={a.import_id}>
+                        <td data-libelle="Nom">
+                          <Link to={`/rapports/${a.import_id}`}>{jour(a.jour)}</Link>
+                        </td>
+                        <td data-libelle="Recrutements satellite" className="nombre">
+                          {formatNombre.format(a.recrutements)}
+                        </td>
+                        <td data-libelle="Recrutements TNT" className="nombre">
+                          {formatNombre.format(a.recrutements_tnt ?? 0)}
+                        </td>
+                        <td data-libelle="Réabonnements" className="nombre">
+                          {formatNombre.format(a.reabonnements)}
+                        </td>
+                        <td data-libelle="Écarts" className="nombre">
+                          {a.ecarts > 0 ? <span className="pastille ambre">{formatNombre.format(a.ecarts)}</span> : 0}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Pagine>
+        )}
+      </section>
 
       {reglage && (
         <ReglageSeuils
@@ -294,23 +302,69 @@ export default function TableauDeBord() {
   )
 }
 
-/** « Satellite 181, TNT 4, Nu 2 » — les types à zéro sont passés sous silence, sauf le satellite. */
-function parType(quantites: Record<TypeDecodeur, number>) {
-  return TYPES_DECODEUR.filter((t) => t.cle === 'SAT' || quantites[t.cle] > 0)
-    .map((t) => `${t.libelle} ${formatNombre.format(quantites[t.cle])}`)
-    .join(', ')
+/** Une quantité par type, chacune précédée de la pastille de couleur du type. */
+function PucesTypes({ quantites }: { quantites: Record<TypeDecodeur, number> }) {
+  return (
+    <span className="puces-types">
+      {TYPES_DECODEUR.map((t) => (
+        <span key={t.cle}>
+          <i className={`point type-${t.cle.toLowerCase()}`} />
+          {t.libelle} <b>{formatNombre.format(quantites[t.cle])}</b>
+        </span>
+      ))}
+    </span>
+  )
 }
 
-function Tuile(props: { libelle: string; valeur: number | string; icone: NomIcone; vers: string; detail?: string }) {
+function Tuile(props: { libelle: string; valeur: number; icone: NomIcone; vers: string; ton: 'pleine' | 'menthe' | 'ambre' | 'violet'; children?: ReactNode }) {
   return (
-    <Link to={props.vers} className="tuile">
+    <Link to={props.vers} className={`tuile ton-${props.ton}`}>
       <span className="tuile-icone">
         <Icone nom={props.icone} taille={22} />
       </span>
       <span>{props.libelle}</span>
-      <strong>{typeof props.valeur === 'number' ? formatNombre.format(props.valeur) : props.valeur}</strong>
-      {props.detail && <span className="tuile-detail">{props.detail}</span>}
+      <strong>{formatNombre.format(props.valeur)}</strong>
+      {props.children}
     </Link>
+  )
+}
+
+/** Un entrepôt : son total, une barre partagée entre les trois types, et le détail chiffré avec les types bas. */
+function StockEntrepot({ entrepot, bas }: { entrepot: Entrepot; bas: TypeDecodeur[] }) {
+  const total = entrepot.en_stock
+  return (
+    <li>
+      <div className="stock-entrepot-tete">
+        <Link to={`/entrepots/${entrepot.id}`}>{entrepot.nom}</Link>
+        <span>
+          <strong>{formatNombre.format(total)}</strong> <span className="muet petit-texte">disponibles</span>
+        </span>
+      </div>
+      <div className="barre-types" aria-hidden="true">
+        {total === 0 ? (
+          <span className="vide" />
+        ) : (
+          TYPES_DECODEUR.filter((t) => entrepot.par_type[t.cle].en_stock > 0).map((t) => (
+            <span
+              key={t.cle}
+              className={`type-${t.cle.toLowerCase()}`}
+              style={{ flexGrow: entrepot.par_type[t.cle].en_stock }}
+              title={`${t.libelle} : ${formatNombre.format(entrepot.par_type[t.cle].en_stock)}`}
+            />
+          ))
+        )}
+      </div>
+      <p className="stock-entrepot-detail">
+        {TYPES_DECODEUR.map((t) => (
+          <span key={t.cle}>
+            <i className={`point type-${t.cle.toLowerCase()}`} />
+            {t.libelle} <b>{formatNombre.format(entrepot.par_type[t.cle].en_stock)}</b>
+            {bas.includes(t.cle) && <span className="pastille ambre">Stock bas</span>}
+          </span>
+        ))}
+        {entrepot.reserves > 0 && <span className="muet">{formatNombre.format(entrepot.reserves)} réservés</span>}
+      </p>
+    </li>
   )
 }
 

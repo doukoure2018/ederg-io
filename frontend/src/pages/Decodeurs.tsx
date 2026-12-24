@@ -1,3 +1,4 @@
+import { BarrePagination } from '../components/Pagination'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { PastilleType } from '../components/StockParType'
 import { Link } from 'react-router-dom'
@@ -98,7 +99,6 @@ export default function Decodeurs() {
     charger()
   }
 
-  const pages = resultat ? Math.max(1, Math.ceil(resultat.total / TAILLE)) : 1
   const filtre = Boolean(pdvId || etat || type || du || au || recherche.trim())
 
   return (
@@ -252,19 +252,7 @@ export default function Decodeurs() {
               </tbody>
             </table>
           </div>
-          <div className="pagination">
-            <span className="muet">
-              {formatNombre.format(resultat.total)} décodeur{resultat.total > 1 ? 's' : ''} · page {page} sur {pages}
-            </span>
-            <div className="rangee">
-              <button className="bouton discret petit" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-                Précédent
-              </button>
-              <button className="bouton discret petit" disabled={page >= pages} onClick={() => setPage(page + 1)}>
-                Suivant
-              </button>
-            </div>
-          </div>
+          <BarrePagination total={resultat.total} page={page} taille={TAILLE} onPage={setPage} />
         </>
       )}
       {confirmation && resultat && (

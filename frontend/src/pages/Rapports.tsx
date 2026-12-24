@@ -1,3 +1,4 @@
+import Pagine from '../components/Pagination'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
@@ -76,7 +77,9 @@ export default function Rapports() {
       )}
 
       {liste !== null && liste.length > 0 && (
-        <div className="tableau-defilant">
+        <Pagine lignes={liste}>
+{(lignesPage) => (
+<div className="tableau-defilant">
           <table className="tableau">
             <thead>
               <tr>
@@ -90,7 +93,7 @@ export default function Rapports() {
               </tr>
             </thead>
             <tbody>
-              {liste.map((r) => (
+              {lignesPage.map((r) => (
                 <tr key={r.id} className={r.statut === 'ACTIF' ? '' : 'inactif'}>
                   <td data-libelle="Nom">
                     {r.statut === 'ACTIF' ? <Link to={`/rapports/${r.id}`}>{periode(r)}</Link> : periode(r)}
@@ -127,6 +130,8 @@ export default function Rapports() {
             </tbody>
           </table>
         </div>
+)}
+</Pagine>
       )}
 
       {importOuvert && (

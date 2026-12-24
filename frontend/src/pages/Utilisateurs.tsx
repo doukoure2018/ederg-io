@@ -1,3 +1,4 @@
+import Pagine from '../components/Pagination'
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   api,
@@ -103,7 +104,9 @@ export default function Utilisateurs() {
       )}
 
       {visibles.length > 0 && (
-        <div className="tableau-defilant">
+        <Pagine lignes={visibles}>
+{(lignesPage) => (
+<div className="tableau-defilant">
           <table className="tableau">
             <thead>
               <tr>
@@ -118,7 +121,7 @@ export default function Utilisateurs() {
               </tr>
             </thead>
             <tbody>
-              {visibles.map((u) => (
+              {lignesPage.map((u) => (
                 <tr key={u.id} className={u.actif ? '' : 'inactif'}>
                   <td data-libelle="Nom">
                     <strong>{u.nom}</strong>
@@ -162,6 +165,8 @@ export default function Utilisateurs() {
             </tbody>
           </table>
         </div>
+)}
+</Pagine>
       )}
 
       {dialogue?.type === 'creation' && (

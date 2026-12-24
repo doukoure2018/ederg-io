@@ -416,7 +416,7 @@ export interface TableauDeBord {
     commande_en_cours: boolean
   }[]
   entrepots_stock_bas: { id: number; nom: string; en_stock: number; par_type: Record<TypeDecodeur, number>; types_bas: TypeDecodeur[] }[]
-  activite: { import_id: number; jour: string; recrutements: number; reabonnements: number; ecarts: number }[]
+  activite: { import_id: number; jour: string; recrutements: number; recrutements_tnt: number; reabonnements: number; ecarts: number }[]
   meilleurs_pdvs: {
     numdist: string
     nom: string | null

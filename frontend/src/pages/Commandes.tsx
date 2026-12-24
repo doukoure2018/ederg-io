@@ -1,3 +1,4 @@
+import Pagine from '../components/Pagination'
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
@@ -83,7 +84,9 @@ export default function Commandes() {
       )}
 
       {triees.length > 0 && (
-        <div className="tableau-defilant">
+        <Pagine lignes={triees}>
+{(lignesPage) => (
+<div className="tableau-defilant">
           <table className="tableau">
             <thead>
               <tr>
@@ -98,7 +101,7 @@ export default function Commandes() {
               </tr>
             </thead>
             <tbody>
-              {triees.map((c) => (
+              {lignesPage.map((c) => (
                 <tr key={c.id}>
                   <td data-libelle="Nom">
                     <Link to={`/commandes/${c.id}`}>N° {c.id}</Link>
@@ -132,6 +135,8 @@ export default function Commandes() {
             </tbody>
           </table>
         </div>
+)}
+</Pagine>
       )}
 
       {creation && <NouvelleCommande onFermer={() => setCreation(false)} onCreee={(id) => navigate(`/commandes/${id}`)} />}

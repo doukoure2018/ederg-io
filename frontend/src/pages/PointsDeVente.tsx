@@ -1,3 +1,4 @@
+import Pagine from '../components/Pagination'
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api, formatNombre, jour, messageErreur, type PdvImportBilan, type PointDeVente, type StockDepartBilan } from '../api'
@@ -124,7 +125,9 @@ export default function PointsDeVente() {
           <p className="muet">
             {formatNombre.format(visibles.length)} point{visibles.length > 1 ? 's' : ''} de vente
           </p>
-          <div className="tableau-defilant">
+          <Pagine lignes={visibles}>
+{(lignesPage) => (
+<div className="tableau-defilant">
             <table className="tableau">
               <thead>
                 <tr>
@@ -139,7 +142,7 @@ export default function PointsDeVente() {
                 </tr>
               </thead>
               <tbody>
-                {visibles.map((p) => (
+                {lignesPage.map((p) => (
                   <tr key={p.id} className={p.actif ? '' : 'inactif'}>
                     <td data-libelle="Numéro">{p.numero ? <code>{p.numero}</code> : <span className="pastille ambre">Sans numéro</span>}</td>
                     <td data-libelle="Nom">
@@ -174,6 +177,8 @@ export default function PointsDeVente() {
               </tbody>
             </table>
           </div>
+)}
+</Pagine>
         </>
       )}
 

@@ -1,3 +1,4 @@
+import Pagine from '../components/Pagination'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { PastilleType } from '../components/StockParType'
@@ -126,7 +127,9 @@ export default function Entrepot() {
           Aucun mouvement pour l’instant. Saisissez le nombre de décodeurs reçus avec « Ajouter des décodeurs ».
         </p>
       ) : (
-        <div className="tableau-defilant">
+        <Pagine lignes={mouvements}>
+{(lignesPage) => (
+<div className="tableau-defilant">
           <table className="tableau">
             <thead>
               <tr>
@@ -139,7 +142,7 @@ export default function Entrepot() {
               </tr>
             </thead>
             <tbody>
-              {mouvements.map((m) => (
+              {lignesPage.map((m) => (
                 <tr key={m.id}>
                   <td data-libelle="Date">{formatDate.format(new Date(m.cree_le))}</td>
                   <td data-libelle="Mouvement">{LIBELLE_MOUVEMENT[m.type] ?? m.type}</td>
@@ -161,6 +164,8 @@ export default function Entrepot() {
             </tbody>
           </table>
         </div>
+)}
+</Pagine>
       )}
       {mouvements && mouvements.length === 300 && (
         <p className="muet petit-texte">Seuls les 300 mouvements les plus récents sont affichés.</p>

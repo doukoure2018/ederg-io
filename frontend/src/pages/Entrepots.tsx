@@ -1,3 +1,4 @@
+import Pagine from '../components/Pagination'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api, formatNombre, messageErreur, type Entrepot } from '../api'
@@ -59,7 +60,9 @@ export default function Entrepots() {
             {formatNombre.format(total)} décodeur{total > 1 ? 's' : ''} dans {liste.length} entrepôt
             {liste.length > 1 ? 's' : ''}
           </p>
-          <div className="tableau-defilant">
+          <Pagine lignes={liste}>
+{(lignesPage) => (
+<div className="tableau-defilant">
             <table className="tableau">
               <thead>
                 <tr>
@@ -74,7 +77,7 @@ export default function Entrepots() {
                 </tr>
               </thead>
               <tbody>
-                {liste.map((e) => (
+                {lignesPage.map((e) => (
                   <tr key={e.id} className={e.actif ? '' : 'inactif'}>
                     <td data-libelle="Nom">
                       <Link to={`/entrepots/${e.id}`}>{e.nom}</Link>
@@ -107,6 +110,8 @@ export default function Entrepots() {
               </tbody>
             </table>
           </div>
+)}
+</Pagine>
         </>
       )}
 

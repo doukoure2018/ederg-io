@@ -2263,3 +2263,443 @@ circle.serie-4 { stroke: var(--serie-4); }
   border-color: var(--vert);
   color: var(--vert);
 }
+
+/* Couleurs des trois types de décodeur (validées pour les daltoniens, clair et sombre). */
+
+:root {
+  --type-sat: #0f8a7a;
+  --type-tnt: #c97a00;
+  --type-nu: #6f5bd8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --type-sat: #2fae9a;
+    --type-tnt: #cf8f2c;
+    --type-nu: #9585ee;
+  }
+}
+
+.point {
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-right: 0.35rem;
+  border-radius: 50%;
+}
+
+.point.type-sat,
+.barre-types .type-sat {
+  background: var(--type-sat);
+}
+
+.point.type-tnt,
+.barre-types .type-tnt {
+  background: var(--type-tnt);
+}
+
+.point.type-nu,
+.barre-types .type-nu {
+  background: var(--type-nu);
+}
+
+/* Menu de gauche */
+
+.coquille {
+  grid-template-columns: 16.5rem minmax(0, 1fr);
+}
+
+.barre {
+  background: linear-gradient(180deg, var(--barre) 0%, #082425 100%);
+}
+
+.barre-profil {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0.2rem 0.85rem 0.6rem;
+  padding: 0.7rem 0.75rem;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.07);
+}
+
+.barre-profil .avatar {
+  flex: none;
+  background: var(--sur-barre);
+  color: var(--barre);
+}
+
+.barre-profil > span:last-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.barre-profil strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.barre-profil span span {
+  font-size: 0.8rem;
+  color: var(--sur-barre-doux);
+}
+
+.navigation .groupe {
+  gap: 0.2rem;
+  padding: 0.5rem 0.85rem;
+}
+
+.navigation .groupe + .groupe {
+  border-top: none;
+  padding-top: 0.75rem;
+}
+
+.navigation .groupe p {
+  margin-bottom: 0.35rem;
+  font-weight: 600;
+}
+
+.navigation a,
+.navigation button {
+  padding: 0.4rem 0.55rem;
+  border-radius: 11px;
+  transition: background 0.15s;
+}
+
+.nav-icone {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9px;
+  background: rgb(255 255 255 / 0.07);
+}
+
+.nav-libelle {
+  flex: 1;
+  min-width: 0;
+}
+
+.nav-attente {
+  flex: none;
+  min-width: 1.45rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  background: #f2b33d;
+  color: #2b1d00;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* La page ouverte : une pastille claire, comme une étiquette posée sur la barre. */
+.navigation a.active {
+  background: var(--sur-barre);
+  color: var(--barre);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.22);
+}
+
+.navigation a.active .nav-icone {
+  background: var(--barre);
+  color: var(--sur-barre);
+}
+
+.barre-sortie {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.5rem 0.85rem 1rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 11px;
+  background: none;
+  color: var(--sur-barre);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.barre-sortie:hover {
+  background: var(--barre-survol);
+}
+
+@media (max-width: 899px) {
+  /* Sur téléphone le tiroir a déjà son groupe « Mon compte ». */
+  .barre-sortie {
+    display: none;
+  }
+}
+
+/* Tableau de bord : tuiles */
+
+.grille.tuiles {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.grille.tuiles .tuile {
+  gap: 0.2rem;
+  padding: 1.1rem 3.8rem 1.1rem 1.2rem;
+  border-radius: 14px;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.grille.tuiles a.tuile:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgb(8 30 30 / 0.1);
+}
+
+.grille.tuiles .tuile strong {
+  font-size: 2.1rem;
+}
+
+.tuile .tuile-icone {
+  border-radius: 11px;
+}
+
+.tuile.ton-pleine {
+  background: var(--barre);
+  border-color: var(--barre);
+  color: #ffffff;
+}
+
+.tuile.ton-pleine span,
+.tuile.ton-pleine .puces-types b {
+  color: #d5e6e3;
+}
+
+.tuile.ton-pleine strong {
+  color: #ffffff;
+}
+
+.tuile.ton-pleine .tuile-icone {
+  background: rgb(255 255 255 / 0.14);
+}
+
+.tuile.ton-pleine .tuile-icone .icone {
+  color: #ffffff;
+}
+
+.tuile.ton-menthe .tuile-icone {
+  background: var(--vert-fond);
+}
+
+.tuile.ton-menthe .tuile-icone .icone {
+  color: var(--vert);
+}
+
+.tuile.ton-ambre .tuile-icone {
+  background: var(--ambre-fond);
+}
+
+.tuile.ton-ambre .tuile-icone .icone {
+  color: var(--ambre);
+}
+
+.tuile.ton-violet .tuile-icone {
+  background: color-mix(in srgb, var(--type-nu) 16%, var(--surface));
+}
+
+.tuile.ton-violet .tuile-icone .icone {
+  color: var(--type-nu);
+}
+
+.puces-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 0.8rem;
+  margin-top: 0.15rem;
+}
+
+.puces-types span {
+  white-space: nowrap;
+}
+
+.puces-types b {
+  color: var(--encre);
+  font-variant-numeric: tabular-nums;
+}
+
+.tuile.ton-pleine .point {
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.85);
+}
+
+@media (max-width: 1250px) {
+  .grille.tuiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .grille.tuiles .tuile {
+    padding: 0.9rem;
+  }
+
+  .grille.tuiles .tuile strong {
+    font-size: 1.6rem;
+  }
+}
+
+@media (max-width: 420px) {
+  .grille.tuiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Tableau de bord : stock des entrepôts */
+
+.carte-titre {
+  align-items: center;
+}
+
+.legende-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.1rem;
+  margin: 0 0 0.4rem;
+  font-size: 0.85rem;
+}
+
+.stock-entrepots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.stock-entrepots li {
+  padding: 0.85rem 0;
+}
+
+.stock-entrepots li + li {
+  border-top: 1px solid var(--trait);
+}
+
+.stock-entrepot-tete {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.stock-entrepot-tete a {
+  font-weight: 600;
+}
+
+.stock-entrepot-tete strong {
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.barre-types {
+  display: flex;
+  gap: 2px;
+  height: 0.7rem;
+  margin: 0.45rem 0;
+}
+
+.barre-types span {
+  min-width: 4px;
+  border-radius: 4px;
+}
+
+.barre-types .vide {
+  flex: 1;
+  padding: 0;
+  background: var(--gris-fond);
+}
+
+.stock-entrepot-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.1rem;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.stock-entrepot-detail b {
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-entrepot-detail .pastille {
+  margin-left: 0.4rem;
+}
+
+/* Pagination */
+
+.pagination {
+  justify-content: flex-start;
+  gap: 0.6rem 1.25rem;
+  font-size: 0.9rem;
+}
+
+.pagination .pages {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+
+.pagination .pages button {
+  min-width: 2.1rem;
+  height: 2.1rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--trait);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--encre);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.pagination .pages button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.pagination .pages button.actif {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--sur-accent);
+  font-weight: 700;
+}
+
+.pagination .pages button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pagination .pages span {
+  padding: 0 0.2rem;
+  color: var(--encre-douce);
+}
+
+.pagination .par-page {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--encre-douce);
+}
+
+.pagination .par-page select {
+  width: auto;
+  padding: 0.3rem 0.5rem;
+}
+
+@media (max-width: 720px) {
+  .pagination .pages {
+    margin-left: 0;
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .grille.tuiles .tuile,
+  .navigation a {
+    transition: none;
+  }
+}

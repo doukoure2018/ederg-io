@@ -1,3 +1,4 @@
+import { BarrePagination } from '../components/Pagination'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
@@ -44,7 +45,6 @@ export default function PointDeVente() {
     charger()
   }, [charger])
 
-  const pages = resultat ? Math.max(1, Math.ceil(resultat.total / TAILLE)) : 1
 
   return (
     <>
@@ -141,19 +141,7 @@ export default function PointDeVente() {
               </tbody>
             </table>
           </div>
-          <div className="pagination">
-            <span className="muet">
-              {formatNombre.format(resultat.total)} décodeur{resultat.total > 1 ? 's' : ''} · page {page} sur {pages}
-            </span>
-            <div className="rangee">
-              <button className="bouton discret petit" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-                Précédent
-              </button>
-              <button className="bouton discret petit" disabled={page >= pages} onClick={() => setPage(page + 1)}>
-                Suivant
-              </button>
-            </div>
-          </div>
+          <BarrePagination total={resultat.total} page={page} taille={TAILLE} onPage={setPage} />
         </>
       )}
     </>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { LIBELLE_ROLE } from '../api'
+import { api, LIBELLE_ROLE, type TableauDeBord } from '../api'
 import { useAuth } from '../auth'
 import Icone, { type NomIcone } from './Icone'
 
@@ -9,6 +9,8 @@ interface Lien {
   libelle: string
   icone: NomIcone
   fin?: boolean
+  /** Nombre de choses qui attendent derrière ce lien : affiché en pastille. */
+  attente?: number
 }
 
 const AUJOURD_HUI = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
@@ -44,6 +46,16 @@ export default function Layout() {
     }
   }, [compte])
 
+  // Ce qui attend le gestionnaire, rappelé dans le menu. Relu à chaque changement de page.
+  const [attente, setAttente] = useState({ commandes: 0, ecarts: 0 })
+  const suit = !!utilisateur && utilisateur.role !== 'SUIVI_ENTREPOT'
+  useEffect(() => {
+    if (!suit) return
+    api<TableauDeBord>('/api/tableau-de-bord?jours=1')
+      .then((t) => setAttente({ commandes: t.a_faire.commandes_a_valider, ecarts: t.a_faire.ecarts_a_traiter }))
+      .catch(() => undefined)
+  }, [suit, pathname])
+
   if (!utilisateur) return null
   const gestionnaire = utilisateur.role !== 'SUIVI_ENTREPOT'
 
@@ -53,9 +65,9 @@ export default function Layout() {
           titre: 'Au quotidien',
           liens: [
             { vers: '/', libelle: 'Tableau de bord', icone: 'accueil', fin: true },
-            { vers: '/commandes', libelle: 'Commandes', icone: 'commandes' },
+            { vers: '/commandes', libelle: 'Commandes', icone: 'commandes', attente: attente.commandes },
             { vers: '/rapports', libelle: 'Rapports Canal+', icone: 'rapports' },
-            { vers: '/ecarts', libelle: 'Écarts', icone: 'ecarts' },
+            { vers: '/ecarts', libelle: 'Écarts', icone: 'ecarts', attente: attente.ecarts },
             { vers: '/performances', libelle: 'Performances', icone: 'tendance' },
             { vers: '/suivi-mensuel', libelle: 'Suivi mensuel', icone: 'objectif' },
           ],
@@ -106,14 +118,30 @@ export default function Layout() {
             <Icone nom="fermer" />
           </button>
         </div>
+        <div className="barre-profil">
+          <span className="avatar" aria-hidden="true">
+            {initiales(utilisateur.nom)}
+          </span>
+          <span>
+            <strong>{utilisateur.nom}</strong>
+            <span>{LIBELLE_ROLE[utilisateur.role]}</span>
+          </span>
+        </div>
         <nav className="navigation" aria-label="Navigation principale">
           {groupes.map((g, i) => (
             <div className="groupe" key={g.titre ?? i}>
               {g.titre && <p>{g.titre}</p>}
               {g.liens.map((l) => (
                 <NavLink key={l.vers} to={l.vers} end={l.fin}>
-                  <Icone nom={l.icone} />
-                  {l.libelle}
+                  <span className="nav-icone">
+                    <Icone nom={l.icone} taille={18} />
+                  </span>
+                  <span className="nav-libelle">{l.libelle}</span>
+                  {!!l.attente && (
+                    <span className="nav-attente" title={`${l.attente} à traiter`}>
+                      {l.attente}
+                    </span>
+                  )}
                 </NavLink>
               ))}
             </div>
@@ -134,6 +162,10 @@ export default function Layout() {
             </button>
           </div>
         </nav>
+        <button type="button" className="barre-sortie" onClick={deconnecter}>
+          <Icone nom="sortie" taille={18} />
+          Déconnexion
+        </button>
       </aside>
 
       <div className="scene">

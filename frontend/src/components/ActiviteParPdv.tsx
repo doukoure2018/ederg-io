@@ -1,3 +1,4 @@
+import Pagine from './Pagination'
 import { Link } from 'react-router-dom'
 import { formatNombre, jour, type ActivitePdv } from '../api'
 
@@ -23,7 +24,9 @@ export default function ActiviteParPdv({ lignes, parJour = false, avecStock = fa
   const total = (cle: (typeof AUTRES)[number][0] | 'recrutements') =>
     lignes.reduce((somme, l) => somme + l[cle], 0)
   return (
-    <div className="tableau-defilant">
+    <Pagine lignes={lignes}>
+{(lignesPage, debut) => (
+<div className="tableau-defilant">
       <table className="tableau activite-pdv">
         <thead>
           <tr>
@@ -39,9 +42,9 @@ export default function ActiviteParPdv({ lignes, parJour = false, avecStock = fa
           </tr>
         </thead>
         <tbody>
-          {lignes.map((l, i) => (
+          {lignesPage.map((l, j) => (
             <tr key={`${l.jour ?? ''}-${l.numdist}`}>
-              {parJour ? <td data-libelle="Date">{l.jour ? jour(l.jour) : '—'}</td> : <td data-libelle="Rang">{l.rang ?? i + 1}</td>}
+              {parJour ? <td data-libelle="Date">{l.jour ? jour(l.jour) : '—'}</td> : <td data-libelle="Rang">{l.rang ?? debut + j + 1}</td>}
               <td data-libelle="Point de vente">
                 {l.pdv_id ? <Link to={`/points-de-vente/${l.pdv_id}`}>{l.nom}</Link> : <strong>{l.nom ?? '—'}</strong>}
                 <div className="muet petit-texte">
@@ -90,5 +93,7 @@ export default function ActiviteParPdv({ lignes, parJour = false, avecStock = fa
         </tfoot>
       </table>
     </div>
+)}
+</Pagine>
   )
 }
