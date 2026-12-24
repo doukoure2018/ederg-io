@@ -5,7 +5,7 @@ from fastapi import APIRouter, Query
 from sqlalchemy import String, case, distinct, func, select
 from sqlalchemy.orm import Session
 
-from app.deps import Db, Gestionnaire, erreur, journaliser
+from app.deps import Db, Gestionnaire, Lecteur, erreur, journaliser
 from app.models import (
     Commande,
     Decodeur,
@@ -82,6 +82,40 @@ _COMPTEURS = (
 )
 
 
+# Le jour d'une ligne est celui de l'opération, pas celui du rapport : un rapport hebdomadaire ou mensuel
+# se répartit ainsi sur ses jours. Borné à la période du rapport ; sans heure, le premier jour du rapport.
+JOUR = func.least(
+    func.greatest(func.coalesce(func.date(RapportLigne.date_mouvement), ImportRapport.date_debut), ImportRapport.date_debut),
+    ImportRapport.date_fin,
+)
+
+
+def dans_la_periode(debut: date, fin: date):
+    """Les lignes des rapports en vigueur dont l'opération tombe entre ces deux jours."""
+    return (
+        (ImportRapport.statut == "ACTIF")
+        & (ImportRapport.date_debut <= fin)
+        & (ImportRapport.date_fin >= debut)
+        & (JOUR >= debut)
+        & (JOUR <= fin)
+    )
+
+
+def couverture(db: Session, debut: date, fin: date) -> dict[date, int]:
+    """Chaque jour de la période couvert par un rapport en vigueur → l'import qui le couvre."""
+    jours: dict[date, int] = {}
+    for import_id, du, au in db.execute(
+        select(ImportRapport.id, ImportRapport.date_debut, ImportRapport.date_fin).where(
+            ImportRapport.statut == "ACTIF", ImportRapport.date_debut <= fin, ImportRapport.date_fin >= debut
+        )
+    ):
+        jour = max(du, debut)
+        while jour <= min(au, fin):
+            jours[jour] = import_id
+            jour += timedelta(days=1)
+    return jours
+
+
 def activite_par_pdv(db: Session, debut: date, fin: date, limite: int | None = None) -> list[ActivitePdv]:
     """Recrutements (en abonnés) et réabonnements (en opérations) par point de vente, jamais en lignes.
 
@@ -104,7 +138,7 @@ def activite_par_pdv(db: Session, debut: date, fin: date, limite: int | None = N
         )
         .join(ImportRapport, ImportRapport.id == RapportLigne.import_id)
         .outerjoin(PointDeVente, PointDeVente.numero == RapportLigne.numdist)
-        .where(ImportRapport.statut == "ACTIF", ImportRapport.date_debut >= debut, ImportRapport.date_fin <= fin)
+        .where(dans_la_periode(debut, fin))
         .group_by(RapportLigne.numdist)
         .order_by((rec + rec_tnt).desc(), (rea + rea_tnt).desc(), RapportLigne.numdist)
     )
@@ -121,11 +155,11 @@ def activite_par_pdv(db: Session, debut: date, fin: date, limite: int | None = N
 
 
 def activite_par_jour(db: Session, debut: date, fin: date) -> list[PerformanceJour]:
-    """La même chose, jour par jour : la date est celle du rapport importé."""
+    """La même chose, jour par jour : la date est celle de l'opération."""
     rec, rec_tnt, rea, rea_tnt, mod, pre, ech = _COMPTEURS
     requete = (
         select(
-            ImportRapport.date_debut,
+            JOUR,
             RapportLigne.numdist,
             func.max(RapportLigne.nomdist),
             func.max(PointDeVente.id),
@@ -140,10 +174,10 @@ def activite_par_jour(db: Session, debut: date, fin: date) -> list[PerformanceJo
         )
         .join(ImportRapport, ImportRapport.id == RapportLigne.import_id)
         .outerjoin(PointDeVente, PointDeVente.numero == RapportLigne.numdist)
-        .where(ImportRapport.statut == "ACTIF", ImportRapport.date_debut >= debut, ImportRapport.date_fin <= fin)
-        .group_by(ImportRapport.date_debut, RapportLigne.numdist)
+        .where(dans_la_periode(debut, fin))
+        .group_by(JOUR, RapportLigne.numdist)
         .having((rec + rec_tnt + rea + rea_tnt + mod + pre + ech) > 0)
-        .order_by(ImportRapport.date_debut.desc(), (rec + rec_tnt).desc(), (rea + rea_tnt).desc(), RapportLigne.numdist)
+        .order_by(JOUR.desc(), (rec + rec_tnt).desc(), (rea + rea_tnt).desc(), RapportLigne.numdist)
     )
     return [
         PerformanceJour(
@@ -156,7 +190,7 @@ def activite_par_jour(db: Session, debut: date, fin: date) -> list[PerformanceJo
 
 
 @router.get("/tableau-de-bord")
-def tableau_de_bord(db: Db, _: Gestionnaire, jours: Annotated[int, Query(ge=1, le=365)] = 30) -> TableauDeBord:
+def tableau_de_bord(db: Db, _: Lecteur, jours: Annotated[int, Query(ge=1, le=365)] = 30) -> TableauDeBord:
     seuils = lire_seuils(db)
     aujourd_hui = date.today()
     debut = aujourd_hui - timedelta(days=jours)
@@ -256,6 +290,7 @@ def tableau_de_bord(db: Db, _: Gestionnaire, jours: Annotated[int, Query(ge=1, l
         JourActivite(
             import_id=i.id,
             jour=i.date_debut,
+            jour_fin=i.date_fin,
             recrutements=i.nb_recrutements,
             recrutements_tnt=i.nb_recrutements_tnt,
             reabonnements=reabos.get(i.id, 0),
@@ -296,7 +331,7 @@ def regler_seuils(donnees: Seuils, db: Db, acteur: Gestionnaire) -> Seuils:
 
 
 @router.get("/performances")
-def performances(db: Db, _: Gestionnaire, du: date | None = None, au: date | None = None) -> Performances:
+def performances(db: Db, _: Lecteur, du: date | None = None, au: date | None = None) -> Performances:
     """Recrutements et réabonnements de chaque point de vente sur une période, du plus actif au moins actif.
 
     Les points de vente actifs qui n'ont rien fait figurent aussi, à zéro : c'est une information.
@@ -335,15 +370,10 @@ def performances(db: Db, _: Gestionnaire, du: date | None = None, au: date | Non
         if p.actif and p.numero not in vus
     ]
     lignes.sort(key=lambda l: (-l.recrutements, -l.recrutements_tnt, -l.reabonnements - l.reabonnements_tnt, l.nom or ""))
-    jours = db.scalars(
-        select(ImportRapport.date_debut)
-        .where(ImportRapport.statut == "ACTIF", ImportRapport.date_debut >= du, ImportRapport.date_fin <= au)
-        .order_by(ImportRapport.date_debut)
-    ).all()
     return Performances(
         du=du,
         au=au,
-        jours_couverts=sorted(set(jours)),
+        jours_couverts=sorted(couverture(db, du, au)),
         recrutements=sum(l.recrutements for l in lignes),
         recrutements_tnt=sum(l.recrutements_tnt for l in lignes),
         reabonnements=sum(l.reabonnements for l in lignes),

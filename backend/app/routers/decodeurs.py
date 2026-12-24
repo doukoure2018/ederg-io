@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 from sqlalchemy import func, select, update
 
-from app.deps import Db, Gestionnaire, erreur, journaliser
+from app.deps import Db, Gestionnaire, Pilote, erreur, journaliser
 from app.models import Commande, CommandeDecodeur, Decodeur, Entrepot, EtatDecodeur, MouvementStock, PointDeVente, Utilisateur
 from app.fichiers import normaliser_numero
 from app.schemas import CorrectionNumero, TypeDecodeur, DecodeurLu, LieuCourt, MouvementLu, PageDecodeurs, ParametrageConfirme, Retrait
@@ -84,7 +84,7 @@ def requete_decodeurs(
 @router.get("")
 def lister(
     db: Db,
-    _: Gestionnaire,
+    _: Pilote,
     entrepot_id: int | None = None,
     pdv_id: int | None = None,
     etat: EtatDecodeur | None = None,

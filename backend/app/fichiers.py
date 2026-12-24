@@ -10,7 +10,8 @@ from openpyxl import load_workbook
 
 from app.deps import erreur
 
-TAILLE_MAX = 10 * 1024 * 1024
+# Un rapport d'un mois entier pèse une quinzaine de Mo.
+TAILLE_MAX = 20 * 1024 * 1024
 
 _SCIENTIFIQUE = re.compile(r"^\d+([.,]\d+)?E\+?\d+$", re.IGNORECASE)
 _NUMERO = re.compile(r"^[A-Z0-9]{6,30}$")
@@ -29,7 +30,7 @@ async def lire_tableau(fichier: UploadFile) -> list[list[str]]:
     nom = (fichier.filename or "").lower()
     contenu = await fichier.read(TAILLE_MAX + 1)
     if len(contenu) > TAILLE_MAX:
-        raise erreur(413, "FICHIER_TROP_GROS", "Le fichier dépasse 10 Mo.")
+        raise erreur(413, "FICHIER_TROP_GROS", "Le fichier dépasse 20 Mo.")
     if not contenu:
         raise erreur(400, "FICHIER_VIDE", "Le fichier est vide.")
 

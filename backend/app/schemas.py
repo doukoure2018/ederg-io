@@ -311,6 +311,7 @@ class ImportRemplace(BaseModel):
     id: int
     nom_fichier: str | None
     importe_le: datetime
+    importe_par: str | None = None
     identique: bool
 
 
@@ -338,6 +339,11 @@ class ImportBilan(BaseModel):
     ecarts: dict[str, int]
     pdvs_inconnus: list[PdvInconnu]
     remplace: ImportRemplace | None
+    # Vrai si ce profil peut remplacer un rapport déjà importé (logistique, administrateur).
+    remplacement_autorise: bool = True
+    # Toute la période est antérieure au suivi du stock : le rapport peut être importé en historique.
+    anterieur_au_suivi: bool = False
+    historique: bool = False
 
 
 class ImportLu(BaseModel):
@@ -358,6 +364,7 @@ class ImportLu(BaseModel):
     vad: dict[str, int] = {}
     nb_ecarts: int
     mouvements: dict[str, int] | None
+    historique: bool = False
     statut: str
     importe_par: str | None
     importe_le: datetime
@@ -502,6 +509,8 @@ class AlerteEntrepot(BaseModel):
 class JourActivite(BaseModel):
     import_id: int
     jour: date
+    # Dernier jour du rapport : différent de `jour` pour un rapport hebdomadaire ou mensuel.
+    jour_fin: date | None = None
     recrutements: int
     recrutements_tnt: int = 0
     reabonnements: int
@@ -656,3 +665,33 @@ class RapportMensuel(BaseModel):
     reste: ChiffresMensuels
     pourcentage: dict[str, int]
     points_de_vente_vad: list[str]
+
+
+class ObjectifPdv(BaseModel):
+    numdist: str
+    nom: str | None
+    pdv_id: int | None
+    localite: str | None
+    # Réalisé du mois précédent, satellite et TNT ensemble : la base du calcul.
+    reference_recrut: int
+    reference_reabo: int
+    # Objectif du mois = part du point de vente dans le réalisé du mois précédent × objectif global.
+    objectif_recrut: int | None
+    objectif_reabo: int | None
+    realise_recrut: int
+    realise_reabo: int
+
+
+class ObjectifsPdv(BaseModel):
+    mois: date
+    mois_reference: date
+    # Couverture du mois de référence par les rapports importés : incomplet, le calcul est faussé.
+    reference_jours_importes: int
+    reference_jours: int
+    # Objectifs globaux du mois (satellite + TNT) ; None tant que le responsable commercial ne les a pas saisis.
+    objectif_recrut: int | None
+    objectif_reabo: int | None
+    # Réalisé de tout le réseau le mois précédent, points de vente hors liste compris.
+    total_reference_recrut: int
+    total_reference_reabo: int
+    points_de_vente: list[ObjectifPdv]

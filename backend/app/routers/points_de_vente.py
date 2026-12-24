@@ -6,9 +6,9 @@ from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.deps import Db, Gestionnaire, erreur, journaliser
+from app.deps import Db, Gestionnaire, Pilote, erreur, journaliser
 from app.fichiers import cle_entete, lire_tableau
-from app.models import Decodeur, EtatDecodeur, PointDeVente
+from app.models import Decodeur, EtatDecodeur, PointDeVente, Role
 from app.stock_pdv import StockPdv, stocks_pdv
 from app.schemas import (
     StockDepartBilan,
@@ -61,14 +61,14 @@ def _numero_libre(db: Session, numero: str | None, sauf_id: int | None = None) -
 
 
 @router.get("")
-def lister(db: Db, _: Gestionnaire) -> list[PdvLu]:
+def lister(db: Db, _: Pilote) -> list[PdvLu]:
     stocks = stocks_pdv(db)
     pdvs = db.scalars(select(PointDeVente).order_by(PointDeVente.actif.desc(), func.lower(PointDeVente.nom)))
     return [_lu(p, stocks) for p in pdvs]
 
 
 @router.post("", status_code=201)
-def creer(donnees: PdvCreation, db: Db, acteur: Gestionnaire) -> PdvLu:
+def creer(donnees: PdvCreation, db: Db, acteur: Pilote) -> PdvLu:
     _numero_libre(db, donnees.numero)
     pdv = PointDeVente(numero=donnees.numero, nom=donnees.nom, localite=donnees.localite)
     db.add(pdv)
@@ -83,7 +83,7 @@ def creer(donnees: PdvCreation, db: Db, acteur: Gestionnaire) -> PdvLu:
 
 
 @router.patch("/{pdv_id}")
-def modifier(pdv_id: int, donnees: PdvModification, db: Db, acteur: Gestionnaire) -> PdvLu:
+def modifier(pdv_id: int, donnees: PdvModification, db: Db, acteur: Pilote) -> PdvLu:
     pdv = db.get(PointDeVente, pdv_id, with_for_update=True)
     if pdv is None:
         raise erreur(404, "PDV_INTROUVABLE", "Ce point de vente n'existe pas.")
@@ -108,6 +108,8 @@ def modifier(pdv_id: int, donnees: PdvModification, db: Db, acteur: Gestionnaire
     if champs.get("vad") is not None:
         pdv.vad = champs["vad"]
     if champs.get("stock_depart") is not None and champs["stock_depart"] != pdv.stock_depart:
+        if acteur.role == Role.COMMERCIAL.value:
+            raise erreur(403, "ACCES_REFUSE", "Le stock d'un point de vente est tenu par la logistique.")
         pdv.stock_depart = champs["stock_depart"]
         pdv.stock_depart_le = pdv.stock_depart_le or date.today()
 
@@ -134,7 +136,7 @@ def _reperer_colonnes(tableau: list[list[str]]) -> tuple[int, int, int, int | No
 
 @router.post("/import")
 async def importer(
-    fichier: UploadFile, db: Db, acteur: Gestionnaire, simulation: bool = Form(True)
+    fichier: UploadFile, db: Db, acteur: Pilote, simulation: bool = Form(True)
 ) -> PdvImportBilan:
     """Importe la liste des points de vente. Avec simulation, rien n'est écrit : on renvoie l'aperçu."""
     tableau = await lire_tableau(fichier)

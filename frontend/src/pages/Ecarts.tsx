@@ -1,3 +1,4 @@
+import { useGere } from '../auth'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, EXPLICATION_ECART, formatNombre, LIBELLE_ECART, messageErreur, type Recrutement } from '../api'
 import BoutonExport from '../components/BoutonExport'
@@ -5,6 +6,7 @@ import TableRecrutements from '../components/TableRecrutements'
 import TraiterEcart from '../components/TraiterEcart'
 
 export default function Ecarts() {
+  const gere = useGere()
   const [liste, setListe] = useState<Recrutement[] | null>(null)
   const [traites, setTraites] = useState(false)
   const [type, setType] = useState('')
@@ -99,7 +101,7 @@ export default function Ecarts() {
         <p className="muet vide">{traites ? 'Aucun écart traité.' : 'Aucun écart à traiter.'}</p>
       )}
       {visibles.length > 0 && (
-        <TableRecrutements recrutements={visibles} avecRapport onTraiter={setATraiter} onRouvrir={rouvrir} />
+        <TableRecrutements recrutements={visibles} avecRapport onTraiter={gere ? setATraiter : undefined} onRouvrir={gere ? rouvrir : undefined} />
       )}
       {liste !== null && liste.length >= 2000 && (
         <p className="muet petit-texte">Seuls les 2 000 premiers écarts sont affichés.</p>

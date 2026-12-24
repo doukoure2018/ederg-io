@@ -16,12 +16,14 @@ class Role(str, enum.Enum):
     ADMIN = "ADMIN"
     LOGISTIQUE = "LOGISTIQUE"
     SUIVI_ENTREPOT = "SUIVI_ENTREPOT"
+    # Responsable commercial : fixe les objectifs du mois, suit le réseau, importe aussi le rapport.
+    COMMERCIAL = "COMMERCIAL"
 
 
 class Utilisateur(Base):
     __tablename__ = "utilisateurs"
     __table_args__ = (
-        CheckConstraint("role IN ('ADMIN', 'LOGISTIQUE', 'SUIVI_ENTREPOT')", name="ck_utilisateurs_role"),
+        CheckConstraint("role IN ('ADMIN', 'LOGISTIQUE', 'SUIVI_ENTREPOT', 'COMMERCIAL')", name="ck_utilisateurs_role"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -121,7 +123,7 @@ class PointDeVente(Base):
 
 
 class ObjectifMensuel(Base):
-    """Objectifs du mois, définis par le responsable logistique. Une ligne par mois ; une colonne vide = pas d'objectif."""
+    """Objectifs du mois, définis par le responsable commercial. Une ligne par mois ; une colonne vide = pas d'objectif."""
 
     __tablename__ = "objectifs_mensuels"
 
@@ -249,6 +251,8 @@ class ImportRapport(Base):
     nb_rapproches: Mapped[int] = mapped_column(Integer, default=0)
     nb_ecarts: Mapped[int] = mapped_column(Integer, default=0)
     mouvements: Mapped[dict | None] = mapped_column(JSON)  # nombre de lignes par code mouvement
+    # Rapport d'avant le suivi du stock (mois passé importé pour les objectifs) : compté, sans effet sur le stock.
+    historique: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     statut: Mapped[str] = mapped_column(String(12), default="ACTIF")  # ACTIF | REMPLACE | ANNULE
     importe_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
     importe_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant)

@@ -1,5 +1,5 @@
 import Pagine from './Pagination'
-import { Link } from 'react-router-dom'
+import Lien from './Lien'
 import { formatNombre, jour, type ActivitePdv } from '../api'
 
 type Ligne = ActivitePdv & { jour?: string; rang?: number; localite?: string | null; stock?: number | null }
@@ -46,7 +46,7 @@ export default function ActiviteParPdv({ lignes, parJour = false, avecStock = fa
             <tr key={`${l.jour ?? ''}-${l.numdist}`}>
               {parJour ? <td data-libelle="Date">{l.jour ? jour(l.jour) : '—'}</td> : <td data-libelle="Rang">{l.rang ?? debut + j + 1}</td>}
               <td data-libelle="Point de vente">
-                {l.pdv_id ? <Link to={`/points-de-vente/${l.pdv_id}`}>{l.nom}</Link> : <strong>{l.nom ?? '—'}</strong>}
+                {l.pdv_id ? <Lien to={`/points-de-vente/${l.pdv_id}`}>{l.nom}</Lien> : <strong>{l.nom ?? '—'}</strong>}
                 <div className="muet petit-texte">
                   N° {l.numdist}
                   {l.localite ? ` · ${l.localite}` : ''}

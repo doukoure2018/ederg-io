@@ -40,12 +40,16 @@ export default function Rapports() {
   return (
     <>
       <div className="titre-page">
-        <h1>Rapports journaliers</h1>
+        <h1>Rapports Canal+</h1>
         <button className="bouton principal" onClick={() => setImportOuvert(true)}>
           Importer un rapport
         </button>
       </div>
 
+      <p className="muet">
+        Le rapport d’un jour, d’une semaine ou d’un mois : chaque opération est rangée à son jour. Un même jour n’est
+        importé qu’une fois.
+      </p>
       <div className="filtres">
         <label className="case">
           <input type="checkbox" checked={tous} onChange={(e) => setTous(e.target.checked)} />
@@ -67,7 +71,7 @@ export default function Rapports() {
         <div className="carte">
           <h2>Aucun rapport importé</h2>
           <p>
-            Importez le rapport d’activité détaillé reçu de Canal+, tel quel, sans l’ouvrir dans Excel. Un aperçu vous
+            Importez le rapport d’activité détaillé reçu de Canal+ (un jour, une semaine ou un mois), tel quel, sans l’ouvrir dans Excel. Un aperçu vous
             est montré avant tout enregistrement.
           </p>
           <button className="bouton principal" onClick={() => setImportOuvert(true)}>
@@ -97,6 +101,11 @@ export default function Rapports() {
                 <tr key={r.id} className={r.statut === 'ACTIF' ? '' : 'inactif'}>
                   <td data-libelle="Nom">
                     {r.statut === 'ACTIF' ? <Link to={`/rapports/${r.id}`}>{periode(r)}</Link> : periode(r)}
+                    {r.historique && (
+                      <span className="pastille gris" title="Rapport d’avant le suivi du stock : compté dans les chiffres, sans effet sur le stock">
+                        Historique
+                      </span>
+                    )}
                   </td>
                   <td data-libelle="Lignes" className="nombre">
                     {formatNombre.format(r.nb_lignes)}
@@ -149,8 +158,9 @@ function ImportRapportModale(props: { onFermer: () => void; onImporte: (id: numb
   const [apercu, setApercu] = useState<ImportBilan | null>(null)
   const [erreur, setErreur] = useState('')
   const [envoi, setEnvoi] = useState(false)
+  const [historique, setHistorique] = useState(false)
 
-  async function envoyer(simulation: boolean) {
+  async function envoyer(simulation: boolean, enHistorique = historique) {
     if (!fichier) return
     setErreur('')
     setEnvoi(true)
@@ -159,6 +169,7 @@ function ImportRapportModale(props: { onFermer: () => void; onImporte: (id: numb
     corps.append('simulation', String(simulation))
     // Le remplacement n'est demandé qu'après que l'aperçu l'a annoncé à l'utilisateur.
     corps.append('remplacer', String(!simulation && !!apercu?.remplace))
+    corps.append('historique', String(enHistorique))
     try {
       const bilan = await api<ImportBilan>('/api/rapports/import', { method: 'POST', body: corps })
       if (simulation) setApercu(bilan)
@@ -198,7 +209,7 @@ function ImportRapportModale(props: { onFermer: () => void; onImporte: (id: numb
   const nbEcarts = apercu ? Object.values(apercu.ecarts).reduce((a, b) => a + b, 0) : 0
 
   return (
-    <Modale titre="Importer le rapport journalier" onFermer={props.onFermer} large>
+    <Modale titre="Importer un rapport Canal+" onFermer={props.onFermer} large>
       {apercu === null ? (
         <form
           onSubmit={(e) => {
@@ -210,7 +221,7 @@ function ImportRapportModale(props: { onFermer: () => void; onImporte: (id: numb
             Rapport d’activité détaillé (.csv ou .xlsx)
             <input type="file" accept=".csv,.xlsx" onChange={(e) => setFichier(e.target.files?.[0] ?? null)} required />
             <span className="aide">
-              Déposez le fichier tel que reçu de Canal+. S’il a été ouvert puis enregistré dans Excel, les numéros de
+              Rapport d’un jour, d’une semaine ou d’un mois (20 Mo au plus). Déposez le fichier tel que reçu de Canal+. S’il a été ouvert puis enregistré dans Excel, les numéros de
               carte sont abîmés et l’import sera refusé.
             </span>
           </label>
@@ -237,9 +248,31 @@ function ImportRapportModale(props: { onFermer: () => void; onImporte: (id: numb
           {apercu.remplace && (
             <p className="alerte ambre">
               Ce rapport a déjà été importé le {formatDate.format(new Date(apercu.remplace.importe_le))}
-              {apercu.remplace.identique ? ' (fichier identique)' : ' (fichier différent)'}. L’import le remplacera :
-              rien ne sera compté deux fois.
+              {apercu.remplace.importe_par ? ` par ${apercu.remplace.importe_par}` : ''}
+              {apercu.remplace.identique ? ' (fichier identique)' : ' (fichier différent)'}. Un rapport n’est pas
+              importé deux fois : si vous continuez, celui-ci <strong>remplace</strong> l’ancien, rien n’est compté en
+              double.
             </p>
+          )}
+          {apercu.anterieur_au_suivi && (
+            <label className="case option-historique">
+              <input
+                type="checkbox"
+                checked={historique}
+                disabled={envoi}
+                onChange={(e) => {
+                  setHistorique(e.target.checked)
+                  envoyer(true, e.target.checked)
+                }}
+              />
+              <span>
+                <strong>Importer comme historique</strong>
+                <span className="muet">
+                  Ce rapport date d’avant le suivi du stock. En historique, ses chiffres comptent pour les
+                  performances et le calcul des objectifs, sans toucher au stock et sans créer d’écarts.
+                </span>
+              </span>
+            </label>
           )}
           <BilanImport
             lignes={apercu.lignes}
@@ -320,7 +353,13 @@ function ImportRapportModale(props: { onFermer: () => void; onImporte: (id: numb
             </p>
           )}
           <div className="modale-actions">
-            <button className="bouton discret" onClick={() => setApercu(null)}>
+            <button
+              className="bouton discret"
+              onClick={() => {
+                setApercu(null)
+                setHistorique(false)
+              }}
+            >
               Choisir un autre fichier
             </button>
             <button className="bouton principal" disabled={envoi} onClick={() => envoyer(false)}>

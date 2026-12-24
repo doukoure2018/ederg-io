@@ -1,0 +1,191 @@
+"""Profil « responsable commercial », rapports de plusieurs jours, objectifs par point de vente."""
+
+import io
+from datetime import date, timedelta
+
+from openpyxl import load_workbook
+
+from app.models import Role
+from tests.conftest import connecter, creer
+from tests.test_rapports import A, B, ENTETE, VIDE, importer, ligne, logistique, rapport, recrue  # noqa: F401
+
+AUJOURD_HUI = date.today()
+MOIS = AUJOURD_HUI.strftime("%Y-%m")
+# Le mois de référence : celui d'avant. Sa première semaine sert de rapport hebdomadaire.
+FIN_REFERENCE = AUJOURD_HUI.replace(day=1) - timedelta(days=1)
+LUNDI = FIN_REFERENCE.replace(day=1)
+MOIS_REFERENCE = LUNDI.strftime("%Y-%m")
+
+
+def j(numero: int) -> str:
+    """Le jour n° `numero` du mois de référence, au format du rapport."""
+    return LUNDI.replace(day=numero).strftime("%d/%m/%Y")
+
+
+def hebdomadaire(lignes, du=1, au=7):
+    blocs = [f"Rapport d'Activité Distributeur Détaillé du {j(du)} au {j(au)}{VIDE}", VIDE]
+    blocs += [f"Groupe 1 - KU RECEPTION PAR SATELL{VIDE}", VIDE, ENTETE, *lignes, VIDE]
+    return ("\r\n".join(blocs) + "\r\n").encode("utf-8-sig")
+
+
+def reabo(numdist, nom, numabo, jour, heure="10:00"):
+    return ligne(numdist, nom, numabo, "REAAP", "EVDD", "EVASION", "24410000009999", jour=jour, heure=heure)
+
+
+def semaine():
+    """PDV 100 : 3 recrutements, 1 réabonnement. PDV 200 : 1 et 3. PDV 999 (hors liste) : 1 réabonnement."""
+    return hebdomadaire(
+        [
+            *recrue("100", "PDV CENT", "9001", "24410000000101", jour=j(1)),
+            *recrue("100", "PDV CENT", "9002", "24410000000102", jour=j(2)),
+            *recrue("100", "PDV CENT", "9003", "24410000000103", jour=j(2)),
+            *recrue("200", "PDV DEUX", "9004", "24410000000104", jour=j(3)),
+            reabo("100", "PDV CENT", "7001", j(1)),
+            reabo("200", "PDV DEUX", "7002", j(3)),
+            reabo("200", "PDV DEUX", "7003", j(3)),
+            reabo("200", "PDV DEUX", "7004", j(7)),
+            reabo("999", "HORS LISTE", "7005", j(7)),
+        ]
+    )
+
+
+def pdvs(client, entetes):
+    for numero, nom in (("100", "PDV CENT"), ("200", "PDV DEUX")):
+        assert client.post("/api/points-de-vente", headers=entetes, json={"numero": numero, "nom": nom}).status_code == 201
+
+
+def commercial(client):
+    creer("commercial", Role.COMMERCIAL)
+    return connecter(client, "commercial")
+
+
+def test_droits_du_responsable_commercial(client, logistique):
+    com = commercial(client)
+    pdvs(client, com)  # il crée des points de vente
+    for chemin in (
+        "/api/tableau-de-bord", "/api/ecarts", "/api/performances", f"/api/suivi-mensuel/{MOIS}", "/api/entrepots",
+        "/api/points-de-vente", "/api/rapports", "/api/exports/stock-pdv",
+    ):
+        assert client.get(chemin, headers=com).status_code == 200, chemin
+    # Commandes, décodeurs transférés et stock : la logistique seulement.
+    assert client.get("/api/decodeurs", headers=com).status_code == 200  # lecture, pour la fiche d'un point de vente
+    for chemin in ("/api/commandes", "/api/exports/decodeurs", "/api/utilisateurs"):
+        assert client.get(chemin, headers=com).status_code == 403, chemin
+    assert client.post("/api/entrepots", headers=com, json={"nom": "Dépôt"}).status_code == 403
+    assert client.post("/api/decodeurs/1/retirer", headers=com, json={"motif": "essai"}).status_code == 403
+    assert client.put("/api/parametres/seuils", headers=com, json={"seuil_pdv": 1, "seuil_entrepot": 1}).status_code == 403
+    pdv = client.get("/api/points-de-vente", headers=com).json()[0]
+    r = client.patch(f"/api/points-de-vente/{pdv['id']}", headers=com, json={"stock_depart": 5})
+    assert r.status_code == 403
+    assert client.patch(f"/api/points-de-vente/{pdv['id']}", headers=com, json={"localite": "BOKE"}).status_code == 200
+
+
+def test_le_commercial_importe_mais_ne_remplace_pas(client, logistique):
+    com = commercial(client)
+    pdvs(client, logistique)
+    fichier = rapport(recrue("100", "PDV CENT", "9001", A))
+    assert importer(client, com, fichier, simulation=True)["remplacement_autorise"] is False
+    assert importer(client, com, fichier)["import_id"]
+    # Le même rapport, par l'un ou l'autre : refusé, en disant qui l'a déjà importé.
+    for entetes in (com, logistique):
+        refus = importer(client, entetes, fichier, attendu=409)["detail"]
+        assert refus["code"] == "DEJA_IMPORTE" and "par Commercial" in refus["message"]
+    assert importer(client, com, fichier, simulation=True, attendu=409)["detail"]["code"] == "DEJA_IMPORTE"
+    assert importer(client, com, fichier, remplacer=True, attendu=409)["detail"]["code"] == "DEJA_IMPORTE"
+    # La logistique voit l'aperçu, peut remplacer et annuler ; le commercial n'annule pas.
+    apercu = importer(client, logistique, fichier, simulation=True)
+    assert apercu["remplace"]["importe_par"] == "Commercial" and apercu["remplace"]["identique"] is True
+    nouveau = importer(client, logistique, fichier, remplacer=True)["import_id"]
+    assert client.post(f"/api/rapports/{nouveau}/annuler", headers=com).status_code == 403
+    assert client.post(f"/api/rapports/{nouveau}/annuler", headers=logistique).status_code == 200
+
+
+def test_rapport_hebdomadaire_reparti_jour_par_jour(client, logistique):
+    pdvs(client, logistique)
+    bilan = importer(client, logistique, semaine())
+    assert (bilan["date_debut"], bilan["date_fin"], bilan["recrutements"]) == (LUNDI.isoformat(), LUNDI.replace(day=7).isoformat(), 4)
+
+    suivi = client.get(f"/api/suivi-mensuel/{MOIS_REFERENCE}", headers=logistique).json()
+    jours = {date.fromisoformat(x["jour"]).day: x for x in suivi["jours"]}
+    assert suivi["jours_importes"] == 7
+    assert [jours[n]["chiffres"]["recrut_sat"] for n in range(1, 8)] == [1, 2, 1, 0, 0, 0, 0]
+    assert [jours[n]["chiffres"]["reabo_sat"] for n in range(1, 8)] == [1, 0, 2, 0, 0, 0, 2]
+    assert jours[8]["chiffres"] is None and jours[4]["import_id"] == bilan["import_id"]
+    assert (suivi["realise"]["recrut_sat"], suivi["realise"]["reabo_sat"]) == (4, 5)
+
+    # Les performances suivent la date de l'opération : deux jours seulement de la semaine.
+    perf = client.get("/api/performances", headers=logistique, params={"du": LUNDI.replace(day=2), "au": LUNDI.replace(day=3)}).json()
+    assert (perf["recrutements"], perf["reabonnements"], len(perf["jours_couverts"])) == (3, 2, 2)
+
+    # Un jour de cette semaine ne peut pas être importé une seconde fois, ni une semaine qui la chevauche.
+    seul = rapport(recrue("100", "PDV CENT", "9009", B, jour=j(3)), jour=j(3))
+    assert importer(client, logistique, seul, attendu=409)["detail"]["code"] == "PERIODE_EN_CONFLIT"
+    assert importer(client, logistique, hebdomadaire([reabo("100", "PDV CENT", "7", j(8))], 5, 11), attendu=409)["detail"]["code"] == "PERIODE_EN_CONFLIT"
+    # La semaine suivante passe.
+    importer(client, logistique, hebdomadaire([reabo("100", "PDV CENT", "7", j(8))], 8, 14))
+    assert client.get(f"/api/suivi-mensuel/{MOIS_REFERENCE}", headers=logistique).json()["jours_importes"] == 14
+
+
+def test_objectifs_par_point_de_vente(client, logistique):
+    com = commercial(client)
+    pdvs(client, logistique)
+    client.post("/api/points-de-vente", headers=logistique, json={"numero": "300", "nom": "PDV SANS ACTIVITE"})
+    importer(client, com, semaine())
+    url = f"/api/suivi-mensuel/{MOIS}/points-de-vente"
+
+    # Tant que le commercial n'a rien saisi : la base est là, pas les objectifs.
+    avant = client.get(url, headers=logistique).json()
+    assert (avant["objectif_recrut"], avant["objectif_reabo"]) == (None, None)
+    assert (avant["mois_reference"], avant["reference_jours_importes"], avant["reference_jours"]) == (
+        LUNDI.isoformat(), 7, FIN_REFERENCE.day,
+    )
+    assert (avant["total_reference_recrut"], avant["total_reference_reabo"]) == (4, 5)
+    assert all(p["objectif_recrut"] is None for p in avant["points_de_vente"])
+
+    client.put(f"/api/suivi-mensuel/{MOIS}/objectifs", headers=com, json={"recrut_sat": 30, "recrut_tnt": 10, "reabo_sat": 100})
+    apres = client.get(url, headers=logistique).json()
+    assert (apres["objectif_recrut"], apres["objectif_reabo"]) == (40, 100)
+    par = {p["numdist"]: p for p in apres["points_de_vente"]}
+    # Part du réalisé du mois passé × objectif global : 3/4 de 40, 1/5 de 100…
+    assert (par["100"]["reference_recrut"], par["100"]["objectif_recrut"], par["100"]["objectif_reabo"]) == (3, 30, 20)
+    assert (par["200"]["objectif_recrut"], par["200"]["objectif_reabo"]) == (10, 60)
+    assert (par["300"]["objectif_recrut"], par["300"]["objectif_reabo"], par["300"]["pdv_id"] is not None) == (0, 0, True)
+    # Un point de vente hors liste compte dans le total du réseau, comme dans le classeur.
+    assert (par["999"]["objectif_reabo"], par["999"]["pdv_id"]) == (20, None)
+
+    r = client.get("/api/exports/objectifs-pdv", headers=com, params={"mois": MOIS})
+    assert r.status_code == 200
+    lignes = [list(l) for l in load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True)]
+    assert lignes[0][3:5] == ["Recrutements mois passé", "Objectif recrutements"]
+    assert next(l for l in lignes if l[0] == "100")[3:5] == [3, 30]
+
+
+def test_rapport_d_historique_sans_effet_sur_le_stock(client, logistique):
+    pdvs(client, logistique)
+    # Sans stock suivi, l'historique n'est pas proposé : le rapport est sans effet de toute façon.
+    assert importer(client, logistique, semaine(), simulation=True)["anterieur_au_suivi"] is False
+    entrepot = client.post("/api/entrepots", headers=logistique, json={"nom": "Dépôt"}).json()
+    client.post(f"/api/entrepots/{entrepot['id']}/entrees", headers=logistique, json={"quantite": 5})
+
+    apercu = importer(client, logistique, semaine(), simulation=True)
+    assert apercu["anterieur_au_suivi"] is True and apercu["ecarts"] == {"CARTE_INCONNUE": 4}
+    r = client.post(
+        "/api/rapports/import", headers=logistique, files={"fichier": ("semaine.csv", semaine())},
+        data={"simulation": "false", "historique": "true"},
+    )
+    assert r.status_code == 200, r.text
+    bilan = r.json()
+    assert (bilan["historique"], bilan["ecarts"], bilan["recrutements"]) == (True, {}, 4)
+    assert client.get("/api/ecarts", headers=logistique).json() == []
+    assert client.get("/api/rapports", headers=logistique).json()[0]["historique"] is True
+    # Les chiffres, eux, sont bien comptés.
+    assert client.get(f"/api/suivi-mensuel/{MOIS_REFERENCE}", headers=logistique).json()["realise"]["recrut_sat"] == 4
+
+    # Un rapport d'après le début du suivi ne peut pas être passé en historique.
+    demain = (AUJOURD_HUI + timedelta(days=1)).strftime("%d/%m/%Y")
+    r = client.post(
+        "/api/rapports/import", headers=logistique,
+        files={"fichier": ("r.csv", rapport(recrue("100", "PDV CENT", "9100", A, jour=demain), jour=demain))},
+        data={"simulation": "true", "historique": "true"},
+    )
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "HISTORIQUE_REFUSE"

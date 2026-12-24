@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.deps import Db, Gestionnaire, erreur, journaliser
+from app.deps import Db, Gestionnaire, Lecteur, erreur, journaliser
 from app.models import Decodeur, Entrepot, EtatDecodeur, MouvementEntrepot, Utilisateur
 from app.types_decodeur import LIBELLE, TYPES
 from app.schemas import (
@@ -97,14 +97,14 @@ def _nom_libre(db: Session, nom: str, sauf_id: int | None = None) -> None:
 
 
 @router.get("")
-def lister(db: Db, _: Gestionnaire) -> list[EntrepotLu]:
+def lister(db: Db, _: Lecteur) -> list[EntrepotLu]:
     stocks = compteurs_par_type(db)
     entrepots = db.scalars(select(Entrepot).order_by(Entrepot.actif.desc(), Entrepot.nom))
     return [_lu(e, stocks) for e in entrepots]
 
 
 @router.get("/{entrepot_id}")
-def lire(entrepot_id: int, db: Db, _: Gestionnaire) -> EntrepotLu:
+def lire(entrepot_id: int, db: Db, _: Lecteur) -> EntrepotLu:
     entrepot = db.get(Entrepot, entrepot_id)
     if entrepot is None:
         raise erreur(404, "ENTREPOT_INTROUVABLE", "Cet entrepôt n'existe pas.")
@@ -204,7 +204,7 @@ def retirer_du_stock(entrepot_id: int, donnees: RetraitStock, db: Db, acteur: Ge
 
 
 @router.get("/{entrepot_id}/mouvements")
-def mouvements(entrepot_id: int, db: Db, _: Gestionnaire) -> list[MouvementEntrepotLu]:
+def mouvements(entrepot_id: int, db: Db, _: Lecteur) -> list[MouvementEntrepotLu]:
     """Les 300 derniers mouvements de l'entrepôt, du plus récent au plus ancien."""
     if db.get(Entrepot, entrepot_id) is None:
         raise erreur(404, "ENTREPOT_INTROUVABLE", "Cet entrepôt n'existe pas.")

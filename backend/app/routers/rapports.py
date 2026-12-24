@@ -1,4 +1,5 @@
 import hashlib
+from datetime import date
 from collections import Counter
 
 from fastapi import APIRouter, Form, UploadFile
@@ -6,16 +7,18 @@ from sqlalchemy import delete, func, insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
-from app.deps import Db, Gestionnaire, erreur, journaliser
+from app.deps import Db, Gestionnaire, Lecteur, Pilote, erreur, journaliser
 from app.fichiers import lire_tableau
 from app.models import (
     Decodeur,
     EtatDecodeur,
     ImportRapport,
+    MouvementEntrepot,
     MouvementStock,
     PointDeVente,
     RapportLigne,
     Recrutement,
+    Role,
     Utilisateur,
     maintenant,
 )
@@ -71,8 +74,33 @@ def _defaire(db: Session, import_: ImportRapport, statut: str, acteur: Utilisate
     return traites
 
 
+def debut_du_suivi(db: Session) -> date | None:
+    """Le jour où le stock a commencé à être suivi : première entrée en entrepôt ou premier stock de départ."""
+    entree = db.scalar(select(func.min(MouvementEntrepot.cree_le)))
+    depart = db.scalar(select(func.min(PointDeVente.stock_depart_le)))
+    jours = [j for j in (entree.date() if entree else None, depart) if j]
+    return min(jours) if jours else None
+
+
 def _rapprocher(db: Session, import_: ImportRapport, rapport: RapportLu, acteur: Utilisateur) -> list[Recrutement]:
     """Confronte chaque recrutement au stock. Seul un décodeur détenu par un point de vente passe à VENDU."""
+    if import_.historique:
+        # Rapport d'avant le suivi du stock : rien n'a pu sortir d'un stock qui n'existait pas encore.
+        # Les ventes sont comptées, sans décodeur vendu et sans écart.
+        connus = {
+            p.numero: p.id
+            for p in db.scalars(select(PointDeVente).where(PointDeVente.numero.in_({r.numdist for r in rapport.recrues})))
+        }
+        anciens = [
+            Recrutement(
+                import_id=import_.id, numdist=r.numdist, nomdist=r.nomdist, pdv_id=connus.get(r.numdist),
+                numabo=r.numabo, numcarte=r.numcarte, article=r.article, date_vente=r.date_vente,
+                avant_stock_depart=not (r.tnt or r.echange), tnt=r.tnt, echange=r.echange,
+            )
+            for r in rapport.recrues
+        ]
+        db.add_all(anciens)
+        return anciens
     cartes = {r.numcarte for r in rapport.recrues if r.numcarte}
     decodeurs: dict[str, Decodeur] = {}
     if cartes:
@@ -183,11 +211,16 @@ def _pdvs_inconnus(db: Session, rapport: RapportLu) -> list[PdvInconnu]:
 async def importer(
     fichier: UploadFile,
     db: Db,
-    acteur: Gestionnaire,
+    acteur: Pilote,
     simulation: bool = Form(True),
     remplacer: bool = Form(False),
+    historique: bool = Form(False),
 ) -> ImportBilan:
-    """Importe le rapport journalier. En simulation, tout est calculé puis défait : rien n'est écrit."""
+    """Importe un rapport d'un jour, d'une semaine ou d'un mois. En simulation, rien n'est écrit.
+
+    Un même jour n'est importé qu'une fois : un rapport qui en chevauche un autre est refusé, et seul
+    un gestionnaire peut remplacer le rapport d'une période déjà importée.
+    """
     tableau = await lire_tableau(fichier)
     await fichier.seek(0)
     empreinte = hashlib.sha256(await fichier.read()).hexdigest()
@@ -205,14 +238,34 @@ async def importer(
     ancien = next((a for a in actifs if (a.date_debut, a.date_fin) == (rapport.date_debut, rapport.date_fin)), None)
     autres = [a for a in actifs if a is not ancien]
     if autres:
+        periodes = ", ".join(_periode(a) for a in sorted(autres, key=lambda a: a.date_debut)[:4])
         raise erreur(
             409,
             "PERIODE_EN_CONFLIT",
-            f"Un rapport déjà importé couvre une partie de cette période ({_periode(autres[0])}). "
-            "Annulez-le d'abord, ou importez un rapport de la même période.",
+            f"Le rapport du {_periode(rapport)} couvre des jours déjà importés ({periodes}"
+            f"{'…' if len(autres) > 4 else ''}). Un même jour n'est importé qu'une fois : importez un rapport "
+            "qui ne couvre que les jours manquants, ou faites annuler ces rapports par la logistique.",
         )
-    if ancien and not simulation and not remplacer:
-        raise erreur(409, "DEJA_IMPORTE", f"Le rapport du {_periode(rapport)} est déjà importé.")
+    gestionnaire = acteur.role in (Role.ADMIN.value, Role.LOGISTIQUE.value)
+    auteur_ancien = db.scalar(select(Utilisateur.nom).where(Utilisateur.id == ancien.importe_par_id)) if ancien else None
+    if ancien and (not gestionnaire or (not simulation and not remplacer)):
+        raise erreur(
+            409,
+            "DEJA_IMPORTE",
+            f"Le rapport du {_periode(rapport)} est déjà importé"
+            f"{f' par {auteur_ancien}' if auteur_ancien else ''}, le {ancien.importe_le.strftime('%d/%m/%Y')}. "
+            "Le même rapport n'est pas importé deux fois."
+            + ("" if gestionnaire else " S'il doit être corrigé, la logistique peut le remplacer."),
+        )
+    suivi = debut_du_suivi(db)
+    anterieur = suivi is None or rapport.date_fin < suivi
+    if historique and not anterieur:
+        raise erreur(
+            422,
+            "HISTORIQUE_REFUSE",
+            f"Le stock est suivi depuis le {suivi.strftime('%d/%m/%Y')} : un rapport qui va au-delà de cette date "
+            "doit être importé normalement, pour que ses ventes sortent du stock.",
+        )
 
     remplace = None
     traites: dict[tuple[str, str], Recrutement] = {}
@@ -221,6 +274,7 @@ async def importer(
             id=ancien.id,
             nom_fichier=ancien.nom_fichier,
             importe_le=ancien.importe_le,
+            importe_par=auteur_ancien,
             identique=ancien.empreinte == empreinte,
         )
         traites = _defaire(db, ancien, "REMPLACE", acteur)
@@ -233,6 +287,7 @@ async def importer(
         empreinte=empreinte,
         nb_lignes=len(rapport.lignes),
         mouvements=rapport.mouvements,
+        historique=historique,
         importe_par_id=acteur.id,
     )
     db.add(import_)
@@ -299,6 +354,10 @@ async def importer(
         ecarts=dict(ecarts),
         pdvs_inconnus=_pdvs_inconnus(db, rapport),
         remplace=remplace,
+        remplacement_autorise=gestionnaire,
+        # Proposé seulement quand un stock est déjà suivi : sans stock, tout rapport est sans effet de toute façon.
+        anterieur_au_suivi=suivi is not None and anterieur,
+        historique=historique,
     )
 
     if simulation:
@@ -309,7 +368,10 @@ async def importer(
             acteur,
             "RAPPORT_IMPORTE",
             import_,
-            {"periode": _periode(rapport), "lignes": bilan.lignes, "ecarts": import_.nb_ecarts, "remplace": bool(ancien)},
+            {
+                "periode": _periode(rapport), "lignes": bilan.lignes, "ecarts": import_.nb_ecarts,
+                "remplace": bool(ancien), "historique": historique,
+            },
         )
         db.commit()
     return bilan
@@ -403,6 +465,7 @@ def _import_lu(import_: ImportRapport, auteur: str | None, sur_depart: tuple[int
         nb_avant_stock_depart=sur_depart[1],
         nb_ecarts=import_.nb_ecarts,
         mouvements=import_.mouvements,
+        historique=import_.historique,
         statut=import_.statut,
         importe_par=auteur,
         importe_le=import_.importe_le,
@@ -410,7 +473,7 @@ def _import_lu(import_: ImportRapport, auteur: str | None, sur_depart: tuple[int
 
 
 @router.get("/rapports")
-def lister(db: Db, _: Gestionnaire, tous: bool = False) -> list[ImportLu]:
+def lister(db: Db, _: Pilote, tous: bool = False) -> list[ImportLu]:
     """Par défaut, seuls les imports en vigueur ; `tous` ajoute ceux remplacés ou annulés."""
     requete = (
         select(ImportRapport, Utilisateur.nom)
@@ -432,7 +495,7 @@ def _trouver_import(db: Session, import_id: int, verrou: bool = False) -> Import
 
 
 @router.get("/rapports/{import_id}")
-def lire(import_id: int, db: Db, _: Gestionnaire) -> ImportLu:
+def lire(import_id: int, db: Db, _: Pilote) -> ImportLu:
     import_ = _trouver_import(db, import_id)
     auteur = db.scalar(select(Utilisateur.nom).where(Utilisateur.id == import_.importe_par_id))
     lu = _import_lu(import_, auteur, _sur_depart(db, import_.id).get(import_.id, (0, 0)))
@@ -497,13 +560,13 @@ def _recrutements(db: Session, *filtres) -> list[RecrutementLu]:
 
 
 @router.get("/rapports/{import_id}/recrutements")
-def recrutements_du_rapport(import_id: int, db: Db, _: Gestionnaire) -> list[RecrutementLu]:
+def recrutements_du_rapport(import_id: int, db: Db, _: Pilote) -> list[RecrutementLu]:
     _trouver_import(db, import_id)
     return _recrutements(db, Recrutement.import_id == import_id)
 
 
 @router.get("/ecarts")
-def ecarts(db: Db, _: Gestionnaire, traites: bool = False) -> list[RecrutementLu]:
+def ecarts(db: Db, _: Lecteur, traites: bool = False) -> list[RecrutementLu]:
     """Écarts des rapports en vigueur. Par défaut ceux qui restent à traiter."""
     filtres = [ImportRapport.statut == "ACTIF", Recrutement.ecart.is_not(None)]
     filtres.append(Recrutement.traite_le.is_not(None) if traites else Recrutement.traite_le.is_(None))

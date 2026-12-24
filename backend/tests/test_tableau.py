@@ -130,8 +130,12 @@ def test_exports(client, logistique, stock):
 def test_acces_reserve(client, logistique):
     creer("scan", Role.SUIVI_ENTREPOT)
     scan = connecter(client, "scan")
-    for chemin in ("/api/tableau-de-bord", "/api/exports/stock-pdv", "/api/exports/decodeurs", "/api/exports/ecarts", "/api/exports/activite"):
-        assert client.get(chemin, headers=scan).status_code == 403
+    # Tableau de bord, écarts et activité : tous les profils. Le stock reste à la logistique.
+    for chemin, statut in (
+        ("/api/tableau-de-bord", 200), ("/api/exports/ecarts", 200), ("/api/exports/activite", 200),
+        ("/api/performances", 200), ("/api/exports/stock-pdv", 403), ("/api/exports/decodeurs", 403),
+    ):
+        assert client.get(chemin, headers=scan).status_code == statut, chemin
         assert client.get(chemin).status_code == 401
     assert client.put("/api/parametres/seuils", headers=scan, json={"seuil_pdv": 1, "seuil_entrepot": 1}).status_code == 403
 

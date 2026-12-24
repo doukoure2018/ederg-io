@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
+import { droits } from './api'
 import { useAuth } from './auth'
 import Layout from './components/Layout'
 import Accueil from './pages/Accueil'
@@ -30,7 +31,7 @@ export default function App() {
 
   if (pinPropose) return <CreerPin />
 
-  const gestionnaire = utilisateur.role === 'ADMIN' || utilisateur.role === 'LOGISTIQUE'
+  const d = droits(utilisateur.role)
 
   return (
     <Routes>
@@ -38,23 +39,28 @@ export default function App() {
         <Route index element={<Accueil />} />
         <Route path="mot-de-passe" element={<MotDePasse />} />
         <Route path="code-pin" element={<CodePin />} />
-        <Route path="commandes" element={<Commandes />} />
-        <Route path="commandes/:id" element={<Commande />} />
-        {gestionnaire && (
+        {/* Vus par tous les profils. */}
+        <Route path="ecarts" element={<Ecarts />} />
+        <Route path="performances" element={<Performances />} />
+        <Route path="suivi-mensuel" element={<SuiviMensuel />} />
+        <Route path="entrepots" element={<Entrepots />} />
+        <Route path="entrepots/:id" element={<Entrepot />} />
+        {d.commandes && (
           <>
-            <Route path="entrepots" element={<Entrepots />} />
-            <Route path="entrepots/:id" element={<Entrepot />} />
-            <Route path="points-de-vente" element={<PointsDeVente />} />
-            <Route path="points-de-vente/:id" element={<PointDeVente />} />
-            <Route path="decodeurs" element={<Decodeurs />} />
-            <Route path="performances" element={<Performances />} />
-            <Route path="suivi-mensuel" element={<SuiviMensuel />} />
-            <Route path="rapports" element={<Rapports />} />
-            <Route path="rapports/:id" element={<Rapport />} />
-            <Route path="ecarts" element={<Ecarts />} />
+            <Route path="commandes" element={<Commandes />} />
+            <Route path="commandes/:id" element={<Commande />} />
           </>
         )}
-        {utilisateur.role === 'ADMIN' && <Route path="utilisateurs" element={<Utilisateurs />} />}
+        {d.reseau && (
+          <>
+            <Route path="points-de-vente" element={<PointsDeVente />} />
+            <Route path="points-de-vente/:id" element={<PointDeVente />} />
+            <Route path="rapports" element={<Rapports />} />
+            <Route path="rapports/:id" element={<Rapport />} />
+          </>
+        )}
+        {d.stock && <Route path="decodeurs" element={<Decodeurs />} />}
+        {d.utilisateurs && <Route path="utilisateurs" element={<Utilisateurs />} />}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

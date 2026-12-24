@@ -1,3 +1,4 @@
+import { useGere } from '../auth'
 import Pagine from '../components/Pagination'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
@@ -6,6 +7,7 @@ import StockParType from '../components/StockParType'
 import Modale from '../components/Modale'
 
 export default function Entrepots() {
+  const gere = useGere()
   const [liste, setListe] = useState<Entrepot[] | null>(null)
   const [erreur, setErreur] = useState('')
   const [edition, setEdition] = useState<Entrepot | 'nouveau' | null>(null)
@@ -29,9 +31,11 @@ export default function Entrepots() {
     <>
       <div className="titre-page">
         <h1>Entrepôts</h1>
-        <button className="bouton principal" onClick={() => setEdition('nouveau')}>
-          Nouvel entrepôt
-        </button>
+        {gere && (
+          <button className="bouton principal" onClick={() => setEdition('nouveau')}>
+            Nouvel entrepôt
+          </button>
+        )}
       </div>
 
       {erreur && (
@@ -47,7 +51,7 @@ export default function Entrepots() {
       {liste !== null && liste.length === 0 && (
         <div className="carte">
           <h2>Aucun entrepôt pour l’instant</h2>
-          <p>Créez un premier entrepôt, puis saisissez-y le nombre de décodeurs reçus.</p>
+          <p>{gere ? 'Créez un premier entrepôt, puis saisissez-y le nombre de décodeurs reçus.' : 'La logistique n’a pas encore créé d’entrepôt.'}</p>
           <button className="bouton principal" onClick={() => setEdition('nouveau')}>
             Créer un entrepôt
           </button>
@@ -101,9 +105,11 @@ export default function Entrepots() {
                       <Link to={`/entrepots/${e.id}`} className="bouton discret petit">
                         Voir le stock
                       </Link>
-                      <button className="bouton discret petit" onClick={() => setEdition(e)}>
-                        Modifier
-                      </button>
+                      {gere && (
+                        <button className="bouton discret petit" onClick={() => setEdition(e)}>
+                          Modifier
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}

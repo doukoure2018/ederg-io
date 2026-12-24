@@ -58,6 +58,11 @@ def test_suivi_mensuel_jour_par_jour(client, logistique):
 
 def test_objectifs_du_mois(client, logistique):
     jeu(client, logistique)
+    # Les objectifs sont saisis par le responsable commercial ; la logistique les lit.
+    assert client.put(f"/api/suivi-mensuel/{MOIS}/objectifs", headers=logistique, json={"recrut_sat": 10}).status_code == 403
+    assert client.get(f"/api/suivi-mensuel/{MOIS}", headers=logistique).json()["objectifs_definis"] is False
+    creer("commercial", Role.COMMERCIAL)
+    lecteur, logistique = logistique, connecter(client, "commercial")
     url = f"/api/suivi-mensuel/{MOIS}/objectifs"
     r = client.put(url, headers=logistique, json={"recrut_sat": 10, "recrut_vad": 4})
     assert r.status_code == 200, r.text
@@ -73,16 +78,20 @@ def test_objectifs_du_mois(client, logistique):
     assert (suivi["reste"]["recrut_sat"], suivi["pourcentage"], suivi["objectifs"]["recrut_vad"]) == (0, {"recrut_sat": 150}, None)
     # Un autre mois n'a pas d'objectif.
     assert client.get("/api/suivi-mensuel/2020-01", headers=logistique).json()["objectifs_definis"] is False
+    assert client.get(f"/api/suivi-mensuel/{MOIS}", headers=lecteur).json()["objectifs_par"] == "Commercial"
     assert client.put(url, headers=logistique, json={"recrut_sat": -1}).status_code == 422
     assert client.get("/api/suivi-mensuel/2026-13", headers=logistique).json()["detail"]["code"] == "MOIS_INVALIDE"
 
 
 def test_suivi_mensuel_reserve_et_export(client, logistique):
     jeu(client, logistique)
-    client.put(f"/api/suivi-mensuel/{MOIS}/objectifs", headers=logistique, json={"recrut_sat": 10})
+    creer("commercial", Role.COMMERCIAL)
+    r = client.put(f"/api/suivi-mensuel/{MOIS}/objectifs", headers=connecter(client, "commercial"), json={"recrut_sat": 10})
+    assert r.status_code == 200, r.text
     creer("magasin", Role.SUIVI_ENTREPOT)
     magasin = connecter(client, "magasin")
-    assert client.get(f"/api/suivi-mensuel/{MOIS}", headers=magasin).status_code == 403
+    # Le suivi mensuel est lu par tous les profils ; seul le commercial fixe les objectifs.
+    assert client.get(f"/api/suivi-mensuel/{MOIS}", headers=magasin).status_code == 200
     assert client.put(f"/api/suivi-mensuel/{MOIS}/objectifs", headers=magasin, json={}).status_code == 403
 
     r = client.get("/api/exports/suivi-mensuel", headers=logistique, params={"mois": MOIS})

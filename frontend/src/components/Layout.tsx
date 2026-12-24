@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { api, LIBELLE_ROLE, type TableauDeBord } from '../api'
+import { api, droits, LIBELLE_ROLE, type TableauDeBord } from '../api'
 import { useAuth } from '../auth'
 import Icone, { type NomIcone } from './Icone'
 
@@ -46,65 +46,60 @@ export default function Layout() {
     }
   }, [compte])
 
-  // Ce qui attend le gestionnaire, rappelé dans le menu. Relu à chaque changement de page.
+  // Ce qui attend, rappelé dans le menu. Relu à chaque changement de page.
   const [attente, setAttente] = useState({ commandes: 0, ecarts: 0 })
-  const suit = !!utilisateur && utilisateur.role !== 'SUIVI_ENTREPOT'
+  const connecte = !!utilisateur
   useEffect(() => {
-    if (!suit) return
+    if (!connecte) return
     api<TableauDeBord>('/api/tableau-de-bord?jours=1')
       .then((t) => setAttente({ commandes: t.a_faire.commandes_a_valider, ecarts: t.a_faire.ecarts_a_traiter }))
       .catch(() => undefined)
-  }, [suit, pathname])
+  }, [connecte, pathname])
 
   if (!utilisateur) return null
-  const gestionnaire = utilisateur.role !== 'SUIVI_ENTREPOT'
+  const d = droits(utilisateur.role)
+  const si = (condition: boolean, lien: Lien): Lien[] => (condition ? [lien] : [])
 
-  const groupes: { titre?: string; liens: Lien[] }[] = gestionnaire
-    ? [
-        {
-          titre: 'Au quotidien',
-          liens: [
-            { vers: '/', libelle: 'Tableau de bord', icone: 'accueil', fin: true },
-            { vers: '/commandes', libelle: 'Commandes', icone: 'commandes', attente: attente.commandes },
-            { vers: '/rapports', libelle: 'Rapports Canal+', icone: 'rapports' },
-            { vers: '/ecarts', libelle: 'Écarts', icone: 'ecarts', attente: attente.ecarts },
-            { vers: '/performances', libelle: 'Performances', icone: 'tendance' },
-            { vers: '/suivi-mensuel', libelle: 'Suivi mensuel', icone: 'objectif' },
-          ],
-        },
-        {
-          titre: 'Stock',
-          liens: [
-            { vers: '/entrepots', libelle: 'Entrepôts', icone: 'entrepots' },
-            { vers: '/points-de-vente', libelle: 'Points de vente', icone: 'pdv' },
-            { vers: '/decodeurs', libelle: 'Décodeurs transférés', icone: 'decodeurs' },
-          ],
-        },
-        ...(utilisateur.role === 'ADMIN'
-          ? [{ titre: 'Administration', liens: [{ vers: '/utilisateurs', libelle: 'Utilisateurs', icone: 'utilisateurs' as NomIcone }] }]
-          : []),
-      ]
-    : [
-        {
-          liens: [
-            { vers: '/', libelle: 'Accueil', icone: 'accueil', fin: true },
-            { vers: '/commandes', libelle: 'Commandes à préparer', icone: 'commandes' },
-          ],
-        },
-      ]
+  // Chaque profil ne voit que les menus qu'il peut ouvrir.
+  const groupes: { titre?: string; liens: Lien[] }[] = [
+    {
+      titre: 'Au quotidien',
+      liens: [
+        { vers: '/', libelle: 'Tableau de bord', icone: 'accueil', fin: true },
+        ...si(d.commandes, {
+          vers: '/commandes',
+          libelle: d.validerCommandes ? 'Commandes' : 'Commandes à préparer',
+          icone: 'commandes',
+          attente: d.validerCommandes ? attente.commandes : 0,
+        }),
+        ...si(d.reseau, { vers: '/rapports', libelle: 'Rapports Canal+', icone: 'rapports' }),
+        { vers: '/ecarts', libelle: 'Écarts', icone: 'ecarts', attente: d.stock ? attente.ecarts : 0 },
+        { vers: '/performances', libelle: 'Performances', icone: 'tendance' },
+        { vers: '/suivi-mensuel', libelle: 'Suivi mensuel', icone: 'objectif' },
+      ],
+    },
+    {
+      titre: 'Stock',
+      liens: [
+        { vers: '/entrepots', libelle: 'Entrepôts', icone: 'entrepots' },
+        ...si(d.reseau, { vers: '/points-de-vente', libelle: 'Points de vente', icone: 'pdv' }),
+        ...si(d.stock, { vers: '/decodeurs', libelle: 'Décodeurs transférés', icone: 'decodeurs' }),
+      ],
+    },
+    ...(d.utilisateurs
+      ? [{ titre: 'Administration', liens: [{ vers: '/utilisateurs', libelle: 'Utilisateurs', icone: 'utilisateurs' as NomIcone }] }]
+      : []),
+  ]
 
   // Barre du bas sur téléphone : les écrans de tous les jours, le reste derrière « Plus ».
-  const onglets: Lien[] = gestionnaire
-    ? [
-        { vers: '/', libelle: 'Accueil', icone: 'accueil', fin: true },
-        { vers: '/commandes', libelle: 'Commandes', icone: 'commandes' },
-        { vers: '/rapports', libelle: 'Rapports', icone: 'rapports' },
-        { vers: '/points-de-vente', libelle: 'Points de vente', icone: 'pdv' },
-      ]
-    : [
-        { vers: '/', libelle: 'Accueil', icone: 'accueil', fin: true },
-        { vers: '/commandes', libelle: 'Commandes', icone: 'commandes' },
-      ]
+  const onglets: Lien[] = [
+    { vers: '/', libelle: 'Accueil', icone: 'accueil', fin: true },
+    ...si(d.commandes, { vers: '/commandes', libelle: 'Commandes', icone: 'commandes' }),
+    ...si(d.reseau, { vers: '/rapports', libelle: 'Rapports', icone: 'rapports' }),
+    ...si(!d.commandes, { vers: '/suivi-mensuel', libelle: 'Suivi', icone: 'objectif' }),
+    ...si(d.reseau, { vers: '/points-de-vente', libelle: 'Points de vente', icone: 'pdv' }),
+    ...si(!d.reseau, { vers: '/entrepots', libelle: 'Entrepôts', icone: 'entrepots' }),
+  ]
 
   return (
     <div className="coquille">

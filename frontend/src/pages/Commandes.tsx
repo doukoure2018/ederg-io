@@ -21,7 +21,7 @@ import Modale from '../components/Modale'
 export default function Commandes() {
   const { utilisateur } = useAuth()
   const navigate = useNavigate()
-  const gestionnaire = utilisateur?.role !== 'SUIVI_ENTREPOT'
+  const gestionnaire = utilisateur?.role === 'ADMIN' || utilisateur?.role === 'LOGISTIQUE'
   const [liste, setListe] = useState<Commande[] | null>(null)
   const [historique, setHistorique] = useState(false)
   const [erreur, setErreur] = useState('')

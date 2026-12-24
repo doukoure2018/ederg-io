@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
-from app.deps import Db, Gestionnaire, UtilisateurCourant, erreur, journaliser
+from app.deps import Db, Gestionnaire, Approvisionneur, erreur, journaliser
 from app.fichiers import normaliser_numero
 from app.lecture_photo import LectureIndisponible, PhotoIllisible, lire_numeros
 from app.models import (
@@ -128,7 +128,7 @@ def _nb_scannes(db: Session, commande_id: int) -> int:
 
 
 @router.get("")
-def lister(db: Db, _: UtilisateurCourant, ouvertes: bool = True, pdv_id: int | None = None) -> list[CommandeLue]:
+def lister(db: Db, _: Approvisionneur, ouvertes: bool = True, pdv_id: int | None = None) -> list[CommandeLue]:
     """Par défaut les commandes en cours ; `ouvertes=false` donne les 300 dernières, tous états confondus."""
     filtres = []
     if ouvertes:
@@ -139,7 +139,7 @@ def lister(db: Db, _: UtilisateurCourant, ouvertes: bool = True, pdv_id: int | N
 
 
 @router.get("/{commande_id}")
-def lire(commande_id: int, db: Db, _: UtilisateurCourant) -> CommandeLue:
+def lire(commande_id: int, db: Db, _: Approvisionneur) -> CommandeLue:
     if db.get(Commande, commande_id) is None:
         raise erreur(404, "COMMANDE_INTROUVABLE", "Cette commande n'existe pas.")
     return _detail(db, commande_id)
@@ -185,7 +185,7 @@ def _lieu(db: Session, decodeur: Decodeur) -> str:
 
 
 @router.post("/lecture-photo")
-def lire_photo(fichier: UploadFile, _: UtilisateurCourant) -> list[NumeroPhoto]:
+def lire_photo(fichier: UploadFile, _: Approvisionneur) -> list[NumeroPhoto]:
     """Rend les numéros à 14 chiffres écrits en clair sur une photo (SMS, liste). Rien n'est enregistré."""
     contenu = fichier.file.read(12 * 1024 * 1024 + 1)
     if len(contenu) > 12 * 1024 * 1024:
@@ -202,7 +202,7 @@ def lire_photo(fichier: UploadFile, _: UtilisateurCourant) -> list[NumeroPhoto]:
 
 
 @router.post("/{commande_id}/scans")
-def scanner(commande_id: int, donnees: Scan, db: Db, acteur: UtilisateurCourant) -> CommandeLue:
+def scanner(commande_id: int, donnees: Scan, db: Db, acteur: Approvisionneur) -> CommandeLue:
     """Ajoute un décodeur à la commande : son numéro est enregistré et il est pris sur le stock de l'entrepôt."""
     commande = _verrouiller(db, commande_id, "A_PREPARER")
     numero, motif = normaliser_numero(donnees.numero)
@@ -267,7 +267,7 @@ def scanner(commande_id: int, donnees: Scan, db: Db, acteur: UtilisateurCourant)
 
 
 @router.delete("/{commande_id}/scans/{decodeur_id}")
-def retirer_scan(commande_id: int, decodeur_id: int, db: Db, _: UtilisateurCourant) -> CommandeLue:
+def retirer_scan(commande_id: int, decodeur_id: int, db: Db, _: Approvisionneur) -> CommandeLue:
     """Retire un décodeur scanné par erreur : son numéro est oublié et il redevient disponible."""
     _verrouiller(db, commande_id, "A_PREPARER")
     lien = db.scalar(
@@ -286,7 +286,7 @@ def retirer_scan(commande_id: int, decodeur_id: int, db: Db, _: UtilisateurCoura
 
 
 @router.post("/{commande_id}/envoyer")
-def envoyer(commande_id: int, db: Db, acteur: UtilisateurCourant) -> CommandeLue:
+def envoyer(commande_id: int, db: Db, acteur: Approvisionneur) -> CommandeLue:
     """La préparation est terminée : la commande part à la logistique pour validation."""
     commande = _verrouiller(db, commande_id, "A_PREPARER")
     scannes = _nb_scannes(db, commande.id)

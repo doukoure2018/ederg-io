@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
-import { api, formatNombre, jour, messageErreur, TYPES_DECODEUR, type Entrepot, type TableauDeBord as Donnees, type TypeDecodeur } from '../api'
+import Lien from './Lien'
+import { api, droits, formatNombre, jour, messageErreur, TYPES_DECODEUR, type Entrepot, type TableauDeBord as Donnees, type TypeDecodeur } from '../api'
 import { useAuth } from '../auth'
 import BoutonExport from './BoutonExport'
 import { Anneau, BarresJours } from './Graphiques'
@@ -52,6 +52,7 @@ export default function TableauDeBord() {
   }
 
   const { stock, a_faire: aFaire, seuils } = donnees
+  const peut = droits(utilisateur?.role ?? 'SUIVI_ENTREPOT')
   const debut = new Date(Date.now() - jours * 86400000).toISOString().slice(0, 10)
 
   const chronologie = [...donnees.activite].reverse()
@@ -126,9 +127,11 @@ export default function TableauDeBord() {
         <section className="carte">
           <div className="carte-titre">
             <h2>Stock des entrepôts</h2>
-            <button className="bouton discret petit" onClick={() => setReglage(true)}>
-              Régler les seuils
-            </button>
+            {peut.stock && (
+              <button className="bouton discret petit" onClick={() => setReglage(true)}>
+                Régler les seuils
+              </button>
+            )}
           </div>
           <p className="legende-types">
             {TYPES_DECODEUR.map((t) => (
@@ -155,8 +158,12 @@ export default function TableauDeBord() {
           </div>
           <ul className="a-faire">
             <AFaire vers="/rapports" libelle="Dernier rapport importé" valeur={aFaire.dernier_rapport ? jour(aFaire.dernier_rapport) : 'Aucun'} attention={aFaire.jours_sans_rapport > 0} detail={aFaire.jours_sans_rapport > 0 ? `${aFaire.jours_sans_rapport} jour${aFaire.jours_sans_rapport > 1 ? 's' : ''} de retard` : undefined} />
-            <AFaire vers="/commandes" libelle="Commandes à valider" valeur={aFaire.commandes_a_valider} attention={aFaire.commandes_a_valider > 0} />
-            <AFaire vers="/commandes" libelle="Commandes en préparation" valeur={aFaire.commandes_a_preparer} />
+            {peut.commandes && (
+              <>
+                <AFaire vers="/commandes" libelle="Commandes à valider" valeur={aFaire.commandes_a_valider} attention={aFaire.commandes_a_valider > 0} />
+                <AFaire vers="/commandes" libelle="Commandes en préparation" valeur={aFaire.commandes_a_preparer} />
+              </>
+            )}
             <AFaire vers="/ecarts" libelle="Écarts à traiter" valeur={aFaire.ecarts_a_traiter} attention={aFaire.ecarts_a_traiter > 0} />
           </ul>
         </section>
@@ -191,7 +198,7 @@ export default function TableauDeBord() {
                       {lignesPage.map((p) => (
                         <tr key={p.id}>
                           <td data-libelle="Nom">
-                            <Link to={`/points-de-vente/${p.id}`}>{p.nom}</Link>
+                            <Lien to={`/points-de-vente/${p.id}`}>{p.nom}</Lien>
                             {p.numero && <div className="muet petit-texte">N° {p.numero}</div>}
                           </td>
                           <td data-libelle="Localité">{p.localite ?? '—'}</td>
@@ -216,9 +223,9 @@ export default function TableauDeBord() {
         <section className="carte">
           <div className="carte-titre">
             <h2>Points de vente les plus actifs</h2>
-            <Link to="/performances" className="petit-texte">
+            <Lien to="/performances" className="petit-texte">
               Tout voir
-            </Link>
+            </Lien>
           </div>
           {donnees.meilleurs_pdvs.length === 0 ? (
             <p className="vide">Aucune activité sur cette période.</p>
@@ -228,7 +235,7 @@ export default function TableauDeBord() {
                 <li key={p.numdist}>
                   <span className="rang">{i + 1}</span>
                   <span className="classement-nom">
-                    {p.pdv_id ? <Link to={`/points-de-vente/${p.pdv_id}`}>{p.nom}</Link> : <strong>{p.nom}</strong>}
+                    {p.pdv_id ? <Lien to={`/points-de-vente/${p.pdv_id}`}>{p.nom}</Lien> : <strong>{p.nom}</strong>}
                     <span className="muet petit-texte">{formatNombre.format(p.reabonnements)} réabonnements</span>
                   </span>
                   <strong>{formatNombre.format(p.recrutements)}</strong>
@@ -264,7 +271,7 @@ export default function TableauDeBord() {
                     {lignesPage.map((a) => (
                       <tr key={a.import_id}>
                         <td data-libelle="Nom">
-                          <Link to={`/rapports/${a.import_id}`}>{jour(a.jour)}</Link>
+                          <Lien to={`/rapports/${a.import_id}`}>{a.jour_fin && a.jour_fin !== a.jour ? `${jour(a.jour)} au ${jour(a.jour_fin)}` : jour(a.jour)}</Lien>
                         </td>
                         <td data-libelle="Recrutements satellite" className="nombre">
                           {formatNombre.format(a.recrutements)}
@@ -318,14 +325,14 @@ function PucesTypes({ quantites }: { quantites: Record<TypeDecodeur, number> }) 
 
 function Tuile(props: { libelle: string; valeur: number; icone: NomIcone; vers: string; ton: 'pleine' | 'menthe' | 'ambre' | 'violet'; children?: ReactNode }) {
   return (
-    <Link to={props.vers} className={`tuile ton-${props.ton}`}>
+    <Lien to={props.vers} className={`tuile ton-${props.ton}`}>
       <span className="tuile-icone">
         <Icone nom={props.icone} taille={22} />
       </span>
       <span>{props.libelle}</span>
       <strong>{formatNombre.format(props.valeur)}</strong>
       {props.children}
-    </Link>
+    </Lien>
   )
 }
 
@@ -335,7 +342,7 @@ function StockEntrepot({ entrepot, bas }: { entrepot: Entrepot; bas: TypeDecodeu
   return (
     <li>
       <div className="stock-entrepot-tete">
-        <Link to={`/entrepots/${entrepot.id}`}>{entrepot.nom}</Link>
+        <Lien to={`/entrepots/${entrepot.id}`}>{entrepot.nom}</Lien>
         <span>
           <strong>{formatNombre.format(total)}</strong> <span className="muet petit-texte">disponibles</span>
         </span>
@@ -371,7 +378,7 @@ function StockEntrepot({ entrepot, bas }: { entrepot: Entrepot; bas: TypeDecodeu
 function AFaire(props: { vers: string; libelle: string; valeur: number | string; attention?: boolean; detail?: string }) {
   return (
     <li>
-      <Link to={props.vers}>
+      <Lien to={props.vers}>
         <span>
           {props.libelle}
           {props.detail && <span className="muet petit-texte a-faire-detail">{props.detail}</span>}
@@ -379,7 +386,7 @@ function AFaire(props: { vers: string; libelle: string; valeur: number | string;
         <span className={props.attention ? 'pastille ambre' : 'pastille gris'}>
           {typeof props.valeur === 'number' ? formatNombre.format(props.valeur) : props.valeur}
         </span>
-      </Link>
+      </Lien>
     </li>
   )
 }

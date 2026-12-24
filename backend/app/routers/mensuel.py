@@ -1,16 +1,16 @@
 """Suivi mensuel : un tableau jour par jour, comparé aux objectifs du mois."""
 
 import calendar
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter
 from sqlalchemy import case, distinct, func, select
 from sqlalchemy.orm import Session
 
-from app.deps import Db, Gestionnaire, erreur, journaliser
+from app.deps import Commercial, Db, Lecteur, erreur, journaliser
 from app.models import ImportRapport, ObjectifMensuel, PointDeVente, RapportLigne, Utilisateur
-from app.routers.tableau import _OPERATION, _TNT, REABONNEMENTS
-from app.schemas import ChiffresMensuels, JourMensuel, RapportMensuel
+from app.routers.tableau import _OPERATION, _TNT, JOUR, REABONNEMENTS, activite_par_pdv, couverture, dans_la_periode
+from app.schemas import ChiffresMensuels, JourMensuel, ObjectifPdv, ObjectifsPdv, RapportMensuel
 
 router = APIRouter(prefix="/api/suivi-mensuel", tags=["suivi mensuel"])
 
@@ -33,14 +33,16 @@ def _compte(condition, cle):
 
 
 def chiffres_par_jour(db: Session, debut: date, fin: date) -> dict[date, tuple[int, ChiffresMensuels]]:
-    """Pour chaque jour qui a un rapport en vigueur : (import, les sept chiffres)."""
+    """Pour chaque jour couvert par un rapport en vigueur : (import, les chiffres du jour).
+
+    Le jour est celui de l'opération : un rapport hebdomadaire ou mensuel se répartit sur ses jours.
+    """
     creat = RapportLigne.cmouvmt == "CREAT"
     reabo = RapportLigne.cmouvmt.in_(REABONNEMENTS)
     vad = RapportLigne.numdist.in_(select(PointDeVente.numero).where(PointDeVente.vad, PointDeVente.numero.is_not(None)))
     requete = (
         select(
-            ImportRapport.date_debut,
-            func.max(ImportRapport.id),
+            JOUR,
             _compte(RapportLigne.cmouvmt == "PAYECH", _OPERATION),
             # Un recrutement est compté par abonné, une autre opération par abonné et par heure.
             _compte(creat & ~_TNT, RapportLigne.numabo),
@@ -52,13 +54,13 @@ def chiffres_par_jour(db: Session, debut: date, fin: date) -> dict[date, tuple[i
             _compte(reabo & vad, _OPERATION),
         )
         .join(ImportRapport, ImportRapport.id == RapportLigne.import_id)
-        .where(ImportRapport.statut == "ACTIF", ImportRapport.date_debut >= debut, ImportRapport.date_debut <= fin)
-        .group_by(ImportRapport.date_debut)
+        .where(dans_la_periode(debut, fin))
+        .group_by(JOUR)
     )
-    return {
-        jour: (import_id, ChiffresMensuels(**dict(zip(COLONNES, valeurs))))
-        for jour, import_id, *valeurs in db.execute(requete)
-    }
+    chiffres = {jour: ChiffresMensuels(**dict(zip(COLONNES, valeurs))) for jour, *valeurs in db.execute(requete)}
+    # Un jour couvert où il ne s'est rien passé vaut zéro : ce n'est pas un rapport manquant.
+    zero = ChiffresMensuels(**dict.fromkeys(COLONNES, 0))
+    return {jour: (import_id, chiffres.get(jour, zero)) for jour, import_id in couverture(db, debut, fin).items()}
 
 
 def rapport_mensuel(db: Session, premier: date) -> RapportMensuel:
@@ -91,13 +93,81 @@ def rapport_mensuel(db: Session, premier: date) -> RapportMensuel:
     )
 
 
+def _somme(*valeurs: int | None) -> int | None:
+    """Objectif satellite + objectif TNT ; None si aucun des deux n'est saisi."""
+    saisis = [v for v in valeurs if v is not None]
+    return sum(saisis) if saisis else None
+
+
+def objectifs_par_pdv(db: Session, premier: date) -> ObjectifsPdv:
+    """L'objectif de chaque point de vente, selon la règle du responsable commercial :
+
+    objectif du point de vente = (son réalisé du mois précédent ÷ réalisé de tout le réseau ce mois-là)
+    × objectif global du mois. Recrutements et réabonnements sont répartis séparément.
+    """
+    dernier = premier.replace(day=calendar.monthrange(premier.year, premier.month)[1])
+    fin_reference = premier - timedelta(days=1)
+    debut_reference = fin_reference.replace(day=1)
+
+    reference = {a.numdist: a for a in activite_par_pdv(db, debut_reference, fin_reference)}
+    courant = {a.numdist: a for a in activite_par_pdv(db, premier, dernier)}
+    recrut = lambda a: a.recrutements + a.recrutements_tnt if a else 0  # noqa: E731
+    reabo = lambda a: a.reabonnements + a.reabonnements_tnt if a else 0  # noqa: E731
+    total_recrut = sum(recrut(a) for a in reference.values())
+    total_reabo = sum(reabo(a) for a in reference.values())
+
+    ligne = db.scalar(select(ObjectifMensuel).where(ObjectifMensuel.mois == premier))
+    objectif_recrut = _somme(ligne.recrut_sat, ligne.recrut_tnt) if ligne else None
+    objectif_reabo = _somme(ligne.reabo_sat, ligne.reabo_tnt) if ligne else None
+
+    def part(realise: int, total: int, objectif: int | None) -> int | None:
+        return round(realise / total * objectif) if objectif is not None and total else None
+
+    pdvs = {p.numero: p for p in db.scalars(select(PointDeVente).where(PointDeVente.numero.is_not(None)))}
+    numeros = {n for n, p in pdvs.items() if p.actif} | set(reference) | set(courant)
+    lignes = []
+    for numero in numeros:
+        pdv, avant, ce_mois = pdvs.get(numero), reference.get(numero), courant.get(numero)
+        lignes.append(
+            ObjectifPdv(
+                numdist=numero,
+                nom=pdv.nom if pdv else (avant or ce_mois).nom,
+                pdv_id=pdv.id if pdv else None,
+                localite=pdv.localite if pdv else None,
+                reference_recrut=recrut(avant),
+                reference_reabo=reabo(avant),
+                objectif_recrut=part(recrut(avant), total_recrut, objectif_recrut),
+                objectif_reabo=part(reabo(avant), total_reabo, objectif_reabo),
+                realise_recrut=recrut(ce_mois),
+                realise_reabo=reabo(ce_mois),
+            )
+        )
+    lignes.sort(key=lambda l: (-l.reference_reabo, -l.reference_recrut, l.nom or ""))
+    return ObjectifsPdv(
+        mois=premier,
+        mois_reference=debut_reference,
+        reference_jours_importes=len(couverture(db, debut_reference, fin_reference)),
+        reference_jours=fin_reference.day,
+        objectif_recrut=objectif_recrut,
+        objectif_reabo=objectif_reabo,
+        total_reference_recrut=total_recrut,
+        total_reference_reabo=total_reabo,
+        points_de_vente=lignes,
+    )
+
+
 @router.get("/{mois}")
-def lire(mois: str, db: Db, _: Gestionnaire) -> RapportMensuel:
+def lire(mois: str, db: Db, _: Lecteur) -> RapportMensuel:
     return rapport_mensuel(db, premier_du_mois(mois))
 
 
+@router.get("/{mois}/points-de-vente")
+def lire_objectifs_par_pdv(mois: str, db: Db, _: Lecteur) -> ObjectifsPdv:
+    return objectifs_par_pdv(db, premier_du_mois(mois))
+
+
 @router.put("/{mois}/objectifs")
-def definir_objectifs(mois: str, donnees: ChiffresMensuels, db: Db, acteur: Gestionnaire) -> RapportMensuel:
+def definir_objectifs(mois: str, donnees: ChiffresMensuels, db: Db, acteur: Commercial) -> RapportMensuel:
     """Définit (ou corrige) les objectifs du mois. Une colonne laissée vide n'a pas d'objectif."""
     premier = premier_du_mois(mois)
     ligne = db.scalar(select(ObjectifMensuel).where(ObjectifMensuel.mois == premier).with_for_update())

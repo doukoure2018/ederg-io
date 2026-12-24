@@ -250,5 +250,6 @@ def test_acces_reserve(client, logistique):
     creer("scan", Role.SUIVI_ENTREPOT)
     scan = connecter(client, "scan")
     assert client.get("/api/rapports", headers=scan).status_code == 403
-    assert client.get("/api/ecarts", headers=scan).status_code == 403
+    assert client.get("/api/ecarts", headers=scan).status_code == 200  # les écarts sont lus par tous
+    assert client.post("/api/ecarts/1/traiter", headers=scan, json={"note": "vu"}).status_code == 403
     assert client.post("/api/rapports/import", headers=scan, files={"fichier": ("r.csv", JOUR)}).status_code == 403

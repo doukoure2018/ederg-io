@@ -1,9 +1,47 @@
-export type Role = 'ADMIN' | 'LOGISTIQUE' | 'SUIVI_ENTREPOT'
+export type Role = 'ADMIN' | 'LOGISTIQUE' | 'COMMERCIAL' | 'SUIVI_ENTREPOT'
 
 export const LIBELLE_ROLE: Record<Role, string> = {
   ADMIN: 'Administrateur',
-  LOGISTIQUE: 'Logistique',
+  LOGISTIQUE: 'Responsable logistique',
+  COMMERCIAL: 'Responsable commercial',
   SUIVI_ENTREPOT: 'Suivi entrepôt',
+}
+
+/** Ce que chaque profil peut faire. Le serveur applique les mêmes règles : ceci ne sert qu'à l'affichage. */
+export function droits(role: Role) {
+  const admin = role === 'ADMIN'
+  const logistique = admin || role === 'LOGISTIQUE'
+  return {
+    /** Entrepôts (ajout, modification), décodeurs transférés, seuils, traitement des écarts, annulation d'un rapport. */
+    stock: logistique,
+    /** Commandes d'approvisionnement : tout le monde sauf le commercial. */
+    commandes: role !== 'COMMERCIAL',
+    /** Créer et valider une commande. */
+    validerCommandes: logistique,
+    /** Points de vente et rapports Canal+. */
+    reseau: logistique || role === 'COMMERCIAL',
+    /** Saisie des objectifs du mois. */
+    objectifs: admin || role === 'COMMERCIAL',
+    utilisateurs: admin,
+  }
+}
+
+/** Vrai si ce profil peut ouvrir cette page : sert à ne pas afficher un lien qui ne mène nulle part. */
+export function accessible(role: Role, chemin: string): boolean {
+  const d = droits(role)
+  switch ('/' + (chemin.split(/[/?#]/)[1] ?? '')) {
+    case '/commandes':
+      return d.commandes
+    case '/points-de-vente':
+    case '/rapports':
+      return d.reseau
+    case '/decodeurs':
+      return d.stock
+    case '/utilisateurs':
+      return d.utilisateurs
+    default:
+      return true
+  }
 }
 
 export interface Utilisateur {
@@ -146,6 +184,8 @@ export interface ImportRapport {
   nb_recrutements_tnt: number
   nb_ecarts: number
   mouvements: Record<string, number> | null
+  /** Rapport d'avant le suivi du stock : compté dans les statistiques, sans effet sur le stock. */
+  historique: boolean
   statut: 'ACTIF' | 'REMPLACE' | 'ANNULE'
   importe_par: string | null
   importe_le: string
@@ -171,7 +211,11 @@ export interface ImportBilan {
   recrutements_tnt: number
   ecarts: Record<string, number>
   pdvs_inconnus: { numero: string; nom: string | null; lignes: number; recrutements: number }[]
-  remplace: { id: number; nom_fichier: string | null; importe_le: string; identique: boolean } | null
+  remplace: { id: number; nom_fichier: string | null; importe_le: string; importe_par: string | null; identique: boolean } | null
+  remplacement_autorise: boolean
+  /** Toute la période est antérieure au suivi du stock : l'import en historique est proposé. */
+  anterieur_au_suivi: boolean
+  historique: boolean
 }
 
 export interface Recrutement {
@@ -416,7 +460,7 @@ export interface TableauDeBord {
     commande_en_cours: boolean
   }[]
   entrepots_stock_bas: { id: number; nom: string; en_stock: number; par_type: Record<TypeDecodeur, number>; types_bas: TypeDecodeur[] }[]
-  activite: { import_id: number; jour: string; recrutements: number; recrutements_tnt: number; reabonnements: number; ecarts: number }[]
+  activite: { import_id: number; jour: string; jour_fin: string | null; recrutements: number; recrutements_tnt: number; reabonnements: number; ecarts: number }[]
   meilleurs_pdvs: {
     numdist: string
     nom: string | null
@@ -506,4 +550,30 @@ export interface SuiviMensuel {
   reste: ChiffresMensuels
   pourcentage: Partial<Record<CleMensuel, number>>
   points_de_vente_vad: string[]
+}
+
+export interface ObjectifPdv {
+  numdist: string
+  nom: string | null
+  pdv_id: number | null
+  localite: string | null
+  reference_recrut: number
+  reference_reabo: number
+  objectif_recrut: number | null
+  objectif_reabo: number | null
+  realise_recrut: number
+  realise_reabo: number
+}
+
+/** Objectifs du mois par point de vente : part du réalisé du mois précédent × objectif global. */
+export interface ObjectifsPdv {
+  mois: string
+  mois_reference: string
+  reference_jours_importes: number
+  reference_jours: number
+  objectif_recrut: number | null
+  objectif_reabo: number | null
+  total_reference_recrut: number
+  total_reference_reabo: number
+  points_de_vente: ObjectifPdv[]
 }

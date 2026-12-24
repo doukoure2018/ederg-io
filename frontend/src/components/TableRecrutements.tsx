@@ -1,5 +1,5 @@
 import Pagine from './Pagination'
-import { Link } from 'react-router-dom'
+import Lien from './Lien'
 import { formatDate, jour, type Recrutement } from '../api'
 import { PastilleEcart } from './BilanImport'
 
@@ -35,11 +35,11 @@ export default function TableRecrutements({ recrutements, avecRapport = false, o
             <tr key={r.id}>
               {avecRapport && (
                 <td data-libelle="Rapport">
-                  <Link to={`/rapports/${r.import_id}`}>{jour(r.date_rapport)}</Link>
+                  <Lien to={`/rapports/${r.import_id}`}>{jour(r.date_rapport)}</Lien>
                 </td>
               )}
               <td data-libelle="Nom">
-                {r.pdv ? <Link to={`/points-de-vente/${r.pdv.id}`}>{r.pdv.nom}</Link> : <strong>{r.nomdist}</strong>}
+                {r.pdv ? <Lien to={`/points-de-vente/${r.pdv.id}`}>{r.pdv.nom}</Lien> : <strong>{r.nomdist}</strong>}
                 <div className="muet petit-texte">
                   N° {r.numdist}
                   {!r.pdv && ' · absent de votre liste'}

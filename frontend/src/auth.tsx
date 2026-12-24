@@ -158,3 +158,9 @@ export function useAuth(): Auth {
   if (!auth) throw new Error('useAuth doit être utilisé sous AuthProvider')
   return auth
 }
+
+/** Vrai pour la logistique et l'administrateur : ceux qui modifient le stock, les entrepôts et traitent les écarts. */
+export function useGere(): boolean {
+  const { utilisateur } = useAuth()
+  return !!utilisateur && (utilisateur.role === 'ADMIN' || utilisateur.role === 'LOGISTIQUE')
+}

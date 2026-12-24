@@ -1,3 +1,4 @@
+import { useGere } from '../auth'
 import Pagine from '../components/Pagination'
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
@@ -8,6 +9,7 @@ import Modale from '../components/Modale'
 type Dialogue = { type: 'nouveau' } | { type: 'edition'; pdv: PointDeVente } | { type: 'import' } | { type: 'stock' }
 
 export default function PointsDeVente() {
+  const gere = useGere()
   const [liste, setListe] = useState<PointDeVente[] | null>(null)
   const [erreur, setErreur] = useState('')
   const [message, setMessage] = useState('')
@@ -53,9 +55,11 @@ export default function PointsDeVente() {
         <h1>Points de vente</h1>
         <div className="rangee">
           <BoutonExport chemin="/api/exports/stock-pdv" />
-          <button className="bouton discret" onClick={() => setDialogue({ type: 'stock' })}>
-            Importer le stock de départ
-          </button>
+          {gere && (
+            <button className="bouton discret" onClick={() => setDialogue({ type: 'stock' })}>
+              Importer le stock de départ
+            </button>
+          )}
           <button className="bouton discret" onClick={() => setDialogue({ type: 'import' })}>
             Importer une liste
           </button>
@@ -229,6 +233,7 @@ function FormulairePdv(props: { pdv?: PointDeVente; onFermer: () => void; onEnre
   const [actif, setActif] = useState(pdv?.actif ?? true)
   const [vad, setVad] = useState(pdv?.vad ?? false)
   const [depart, setDepart] = useState(String(pdv?.stock_depart ?? 0))
+  const gere = useGere()
   const [erreur, setErreur] = useState('')
   const [envoi, setEnvoi] = useState(false)
 
@@ -238,7 +243,7 @@ function FormulairePdv(props: { pdv?: PointDeVente; onFermer: () => void; onEnre
     setEnvoi(true)
     const corps = { numero: numero.trim() || null, nom, localite: localite || null }
     try {
-      if (pdv) await api(`/api/points-de-vente/${pdv.id}`, { method: 'PATCH', body: { ...corps, actif, vad, stock_depart: Number(depart) } })
+      if (pdv) await api(`/api/points-de-vente/${pdv.id}`, { method: 'PATCH', body: { ...corps, actif, vad, ...(gere ? { stock_depart: Number(depart) } : {}) } })
       else await api('/api/points-de-vente', { method: 'POST', body: corps })
       props.onEnregistre()
     } catch (err) {
@@ -271,7 +276,7 @@ function FormulairePdv(props: { pdv?: PointDeVente; onFermer: () => void; onEnre
           Localité (facultatif)
           <input value={localite} onChange={(e) => setLocalite(e.target.value)} maxLength={80} />
         </label>
-        {pdv && (
+        {pdv && gere && (
           <label className="champ">
             Stock de départ (décodeurs sans numéro)
             <input type="number" inputMode="numeric" min={0} max={100000} value={depart} onChange={(e) => setDepart(e.target.value)} required />

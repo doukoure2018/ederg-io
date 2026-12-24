@@ -32,8 +32,11 @@ def entrer(client, entetes, entrepot_id, quantite, commentaire=None):
 def test_acces_reserve_a_la_logistique_et_a_l_admin(client, admin):
     creer("scan", Role.SUIVI_ENTREPOT)
     scan = connecter(client, "scan")
+    # Les entrepôts sont lus par tous ; seule la logistique les crée et les modifie.
+    assert client.get("/api/entrepots", headers=scan).status_code == 200
+    assert client.post("/api/entrepots", headers=scan, json={"nom": "Dépôt"}).status_code == 403
     for chemin in ("/api/entrepots", "/api/points-de-vente", "/api/decodeurs"):
-        assert client.get(chemin, headers=scan).status_code == 403
+        assert client.get(chemin, headers=scan).status_code == (200 if chemin == "/api/entrepots" else 403)
         assert client.get(chemin, headers=admin).status_code == 200
         assert client.get(chemin).status_code == 401
 

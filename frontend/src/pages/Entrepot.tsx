@@ -1,6 +1,8 @@
+import { useGere } from '../auth'
 import Pagine from '../components/Pagination'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
+import Lien from '../components/Lien'
 import { PastilleType } from '../components/StockParType'
 import {
   api,
@@ -22,6 +24,7 @@ const LIBELLE_MOUVEMENT: Record<string, string> = {
 }
 
 export default function Entrepot() {
+  const gere = useGere()
   const { id } = useParams()
   const [entrepot, setEntrepot] = useState<EntrepotType | null>(null)
   const [mouvements, setMouvements] = useState<MouvementEntrepot[] | null>(null)
@@ -56,11 +59,11 @@ export default function Entrepot() {
   return (
     <>
       <p className="fil">
-        <Link to="/entrepots">← Tous les entrepôts</Link>
+        <Lien to="/entrepots">← Tous les entrepôts</Lien>
       </p>
       <div className="titre-page">
         <h1>{entrepot?.nom ?? 'Entrepôt'}</h1>
-        {entrepot && (
+        {entrepot && gere && (
           <div className="rangee">
             {entrepot.en_stock > 0 && (
               <button className="bouton discret" onClick={() => setDialogue('retrait')}>
@@ -156,7 +159,7 @@ export default function Entrepot() {
                     </span>
                   </td>
                   <td data-libelle="Détail">
-                    {m.commande_id ? <Link to={`/commandes/${m.commande_id}`}>{m.commentaire}</Link> : (m.commentaire ?? '—')}
+                    {m.commande_id ? <Lien to={`/commandes/${m.commande_id}`}>{m.commentaire}</Lien> : (m.commentaire ?? '—')}
                   </td>
                   <td data-libelle="Par">{m.acteur ?? '—'}</td>
                 </tr>

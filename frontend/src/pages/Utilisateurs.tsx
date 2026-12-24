@@ -13,6 +13,12 @@ import { useAuth } from '../auth'
 import Modale from '../components/Modale'
 
 const ROLES = Object.keys(LIBELLE_ROLE) as Role[]
+const AIDE_ROLE: Record<Role, string> = {
+  ADMIN: 'Tous les droits, y compris la gestion des comptes.',
+  LOGISTIQUE: 'Entrepôts, commandes, décodeurs transférés, points de vente, import des rapports, traitement des écarts.',
+  COMMERCIAL: 'Saisit les objectifs du mois, importe les rapports, suit les points de vente. Ne voit pas les commandes.',
+  SUIVI_ENTREPOT: 'Prépare les commandes (scan des décodeurs) ; lit le tableau de bord, les écarts, les performances et le suivi mensuel.',
+}
 
 type Dialogue =
   | { type: 'creation' }
@@ -289,9 +295,7 @@ function Formulaire(props: {
               </option>
             ))}
           </select>
-          {role === 'SUIVI_ENTREPOT' && (
-            <span className="aide">Ce profil sert uniquement au scan des décodeurs sur mobile.</span>
-          )}
+          <span className="aide">{AIDE_ROLE[role]}</span>
           {estMoi && <span className="aide">Vous ne pouvez pas modifier votre propre profil.</span>}
         </label>
         {utilisateur && !estMoi && (

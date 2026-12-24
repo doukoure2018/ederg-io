@@ -1,3 +1,4 @@
+import { useGere } from '../auth'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, formatDate, jour, messageErreur, periode, type ActivitePdv, type ImportRapport, type Performances, type Recrutement } from '../api'
@@ -8,6 +9,7 @@ import TableRecrutements from '../components/TableRecrutements'
 import TraiterEcart from '../components/TraiterEcart'
 
 export default function Rapport() {
+  const gere = useGere()
   const { id } = useParams()
   const navigate = useNavigate()
   const [rapport, setRapport] = useState<ImportRapport | null>(null)
@@ -76,7 +78,7 @@ export default function Rapport() {
       </p>
       <div className="titre-page">
         <h1>Rapport du {rapport ? periode(rapport) : '…'}</h1>
-        {rapport?.statut === 'ACTIF' && (
+        {rapport?.statut === 'ACTIF' && gere && (
           <button className="bouton discret" onClick={() => setAnnulation(true)}>
             Annuler cet import
           </button>
@@ -144,7 +146,7 @@ export default function Rapport() {
           {visibles.length === 0 ? (
             <p className="muet vide">Aucun écart dans ce rapport.</p>
           ) : (
-            <TableRecrutements recrutements={visibles} onTraiter={setATraiter} onRouvrir={rouvrir} />
+            <TableRecrutements recrutements={visibles} onTraiter={gere ? setATraiter : undefined} onRouvrir={gere ? rouvrir : undefined} />
           )}
         </>
       )}

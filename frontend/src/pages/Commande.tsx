@@ -17,7 +17,7 @@ import Modale from '../components/Modale'
 export default function Commande() {
   const { id } = useParams()
   const { utilisateur } = useAuth()
-  const gestionnaire = utilisateur?.role !== 'SUIVI_ENTREPOT'
+  const gestionnaire = utilisateur?.role === 'ADMIN' || utilisateur?.role === 'LOGISTIQUE'
   const [commande, setCommande] = useState<CommandeType | null>(null)
   const [erreur, setErreur] = useState('')
   const [envoi, setEnvoi] = useState(false)

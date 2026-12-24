@@ -11,12 +11,12 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import aliased
 
-from app.deps import Db, Gestionnaire
+from app.deps import Db, Gestionnaire, Lecteur, Pilote
 from app.fichiers import sans_accents
 from app.schemas import TypeDecodeur
 from app.models import Decodeur, Entrepot, EtatDecodeur, ImportRapport, PointDeVente, Recrutement
 from app.routers.decodeurs import requete_decodeurs
-from app.routers.mensuel import COLONNES, premier_du_mois, rapport_mensuel
+from app.routers.mensuel import COLONNES, objectifs_par_pdv, premier_du_mois, rapport_mensuel
 from app.routers.tableau import activite_par_pdv
 from app.stock_pdv import StockPdv, stocks_pdv
 
@@ -72,7 +72,7 @@ def _classeur(nom: str, titre: str, entetes: list[str], lignes: list[list]) -> R
 
 
 @router.get("/stock-pdv")
-def stock_pdv(db: Db, _: Gestionnaire) -> Response:
+def stock_pdv(db: Db, _: Pilote) -> Response:
     stocks = stocks_pdv(db)
     pdvs = db.scalars(select(PointDeVente).order_by(func.lower(PointDeVente.nom)))
     return _classeur(
@@ -156,7 +156,7 @@ def decodeurs_txt(
 
 
 @router.get("/ecarts")
-def ecarts(db: Db, _: Gestionnaire, traites: bool = False) -> Response:
+def ecarts(db: Db, _: Lecteur, traites: bool = False) -> Response:
     detenteur = aliased(PointDeVente)
     filtre = Recrutement.traite_le.is_not(None) if traites else Recrutement.traite_le.is_(None)
     lignes = db.execute(
@@ -179,7 +179,7 @@ def ecarts(db: Db, _: Gestionnaire, traites: bool = False) -> Response:
 
 
 @router.get("/activite")
-def activite(db: Db, _: Gestionnaire, debut: date | None = None, fin: date | None = None) -> Response:
+def activite(db: Db, _: Lecteur, debut: date | None = None, fin: date | None = None) -> Response:
     fin = fin or date.today()
     debut = debut or fin - timedelta(days=30)
     return _classeur(
@@ -195,11 +195,28 @@ def activite(db: Db, _: Gestionnaire, debut: date | None = None, fin: date | Non
     )
 
 
+@router.get("/objectifs-pdv")
+def objectifs_pdv(mois: str, db: Db, _: Lecteur) -> Response:
+    """Les objectifs du mois par point de vente, comme dans le classeur « calcul objectif »."""
+    o = objectifs_par_pdv(db, premier_du_mois(mois))
+    return _classeur(
+        f"objectifs_pdv_{mois}",
+        "Objectifs par point de vente",
+        ["N° point de vente", "Point de vente", "Localité", "Recrutements mois passé", "Objectif recrutements",
+         "Recrutements réalisés", "Réabonnements mois passé", "Objectif réabonnements", "Réabonnements réalisés"],
+        [
+            [l.numdist, l.nom, l.localite, l.reference_recrut, l.objectif_recrut, l.realise_recrut,
+             l.reference_reabo, l.objectif_reabo, l.realise_reabo]
+            for l in o.points_de_vente
+        ],
+    )
+
+
 ENTETES_MENSUEL = ["ech dec", "recrut sat", "reabo sat", "recrut tnt", "reabo tnt", "recrut vad", "recrut vad tnt", "reabo vad"]
 
 
 @router.get("/suivi-mensuel")
-def suivi_mensuel(mois: str, db: Db, _: Gestionnaire) -> Response:
+def suivi_mensuel(mois: str, db: Db, _: Lecteur) -> Response:
     """Le tableau mensuel tel qu'il est tenu à la main : objectif, une ligne par jour, réalisé, reste, pourcentage."""
     rapport = rapport_mensuel(db, premier_du_mois(mois))
     valeurs = lambda chiffres: [getattr(chiffres, c) for c in COLONNES]  # noqa: E731

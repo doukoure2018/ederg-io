@@ -62,6 +62,14 @@ def exige_role(*roles: Role):
 Admin = Annotated[Utilisateur, Depends(exige_role(Role.ADMIN))]
 # Entrepôts, points de vente et stock : la logistique, et l'administrateur en secours.
 Gestionnaire = Annotated[Utilisateur, Depends(exige_role(Role.ADMIN, Role.LOGISTIQUE))]
+# Points de vente et rapports Canal+ : la logistique et le responsable commercial.
+Pilote = Annotated[Utilisateur, Depends(exige_role(Role.ADMIN, Role.LOGISTIQUE, Role.COMMERCIAL))]
+# Objectifs du mois : le responsable commercial, et l'administrateur en secours.
+Commercial = Annotated[Utilisateur, Depends(exige_role(Role.ADMIN, Role.COMMERCIAL))]
+# Commandes d'approvisionnement : tout le monde sauf le commercial.
+Approvisionneur = Annotated[Utilisateur, Depends(exige_role(Role.ADMIN, Role.LOGISTIQUE, Role.SUIVI_ENTREPOT))]
+# Tableau de bord, écarts, performances, suivi mensuel, entrepôts en lecture : tous les profils.
+Lecteur = UtilisateurCourant
 
 
 def journaliser(
