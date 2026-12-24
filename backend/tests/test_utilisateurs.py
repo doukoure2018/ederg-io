@@ -33,6 +33,8 @@ def test_creation_puis_premiere_connexion(client, admin):
     assert corps["utilisateur"]["identifiant"] == "mamadou.sow"
     assert corps["utilisateur"]["nom"] == "Mamadou Sow"
     assert corps["utilisateur"]["doit_changer_mot_de_passe"] is True
+    # Le secret temporaire est un code de 6 chiffres.
+    assert len(corps["mot_de_passe_temporaire"]) == 6 and corps["mot_de_passe_temporaire"].isdigit()
 
     nouveau = TestClient(app)
     r = nouveau.post(

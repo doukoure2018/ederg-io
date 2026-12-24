@@ -136,7 +136,7 @@ export default function Utilisateurs() {
                     {!u.actif ? (
                       <span className="pastille gris">Désactivé</span>
                     ) : u.doit_changer_mot_de_passe ? (
-                      <span className="pastille ambre">Mot de passe temporaire</span>
+                      <span className="pastille ambre">Code temporaire</span>
                     ) : (
                       <span className="pastille vert">Actif</span>
                     )}
@@ -349,7 +349,7 @@ function Reinitialisation(props: {
   return (
     <Modale titre="Réinitialiser le mot de passe" onFermer={props.onFermer}>
       <p>
-        Un nouveau mot de passe temporaire sera généré pour <strong>{props.utilisateur.nom}</strong>. Son mot de passe
+        Un nouveau code temporaire à 6 chiffres sera généré pour <strong>{props.utilisateur.nom}</strong>. Son mot de passe
         actuel ne fonctionnera plus et ses appareils seront déconnectés.
       </p>
       {erreur && (
@@ -389,26 +389,26 @@ function MotDePasseTemporaire(props: {
   return (
     <Modale titre={props.creation ? 'Compte créé' : 'Mot de passe réinitialisé'} onFermer={props.onFermer}>
       <p>
-        Transmettez ces informations à <strong>{utilisateur.nom}</strong>. Un nouveau mot de passe lui sera demandé à sa
-        première connexion.
+        Transmettez ces informations à <strong>{utilisateur.nom}</strong>. Il se connecte avec ce code, puis choisit son propre mot de passe.
+       
       </p>
       <dl className="secret">
         <dt>Identifiant</dt>
         <dd>
           <code>{utilisateur.identifiant}</code>
         </dd>
-        <dt>Mot de passe temporaire</dt>
+        <dt>Code temporaire (6 chiffres)</dt>
         <dd>
           <code>{motDePasse}</code>
         </dd>
       </dl>
-      <p className="alerte ambre">Ce mot de passe ne sera plus affiché après la fermeture de cette fenêtre.</p>
+      <p className="alerte ambre">Ce code ne sera plus affiché après la fermeture de cette fenêtre.</p>
       <div className="modale-actions">
         <button className="bouton discret" onClick={copier}>
-          {copie ? 'Copié' : 'Copier le mot de passe'}
+          {copie ? 'Copié' : 'Copier le code'}
         </button>
         <button className="bouton principal" onClick={props.onFermer}>
-          J’ai noté le mot de passe
+          J’ai noté le code
         </button>
       </div>
     </Modale>

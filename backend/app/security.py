@@ -11,8 +11,6 @@ from app.models import Utilisateur, maintenant
 
 _hasher = PasswordHasher()
 _ALGO = "HS256"
-# Sans 0/O, 1/l/I : un mot de passe temporaire se dicte souvent au téléphone.
-_ALPHABET_TEMPORAIRE = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 # Vérifié quand l'identifiant n'existe pas, pour que la réponse prenne le même temps.
 _HASH_FACTICE = _hasher.hash("mot-de-passe-factice")
@@ -29,8 +27,13 @@ def verifier_mot_de_passe(mot_de_passe: str, hash_: str | None) -> bool:
         return False
 
 
-def mot_de_passe_temporaire(longueur: int = 10) -> str:
-    return "".join(secrets.choice(_ALPHABET_TEMPORAIRE) for _ in range(longueur))
+def mot_de_passe_temporaire() -> str:
+    """Code à 6 chiffres, facile à dicter au téléphone ou à envoyer par SMS.
+
+    Il ne sert qu'une fois : l'utilisateur doit le remplacer à sa première connexion, et les essais
+    de connexion sont limités, ce qui compense sa faible longueur.
+    """
+    return f"{secrets.randbelow(1_000_000):06d}"
 
 
 def creer_jeton_acces(utilisateur: Utilisateur) -> str:

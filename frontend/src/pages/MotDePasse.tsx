@@ -39,14 +39,15 @@ export default function MotDePasse({ impose = false }: { impose?: boolean }) {
       <h1>{impose ? 'Choisissez votre mot de passe' : 'Changer mon mot de passe'}</h1>
       <p className="muet">
         {impose
-          ? 'Votre mot de passe actuel est temporaire. Remplacez-le pour accéder à l’application.'
+          ? 'Vous vous êtes connecté avec un code temporaire. Choisissez votre propre mot de passe pour accéder à l’application.'
           : 'Vos autres appareils seront déconnectés.'}
       </p>
 
       <label className="champ">
-        {impose ? 'Mot de passe temporaire' : 'Mot de passe actuel'}
+        {impose ? 'Code temporaire (6 chiffres)' : 'Mot de passe actuel'}
         <input
           type="password"
+          inputMode={impose ? 'numeric' : undefined}
           value={ancien}
           onChange={(e) => setAncien(e.target.value)}
           autoComplete="current-password"
