@@ -26,6 +26,15 @@ export default function Commandes() {
   const [historique, setHistorique] = useState(false)
   const [erreur, setErreur] = useState('')
   const [creation, setCreation] = useState(false)
+  // Le compte « suivi entrepôt » rattaché à un entrepôt ne reçoit que les commandes de cet entrepôt.
+  const [monEntrepot, setMonEntrepot] = useState('')
+  const entrepotId = utilisateur?.role === 'SUIVI_ENTREPOT' ? utilisateur.entrepot_id : null
+  useEffect(() => {
+    if (!entrepotId) return
+    api<Entrepot[]>('/api/entrepots')
+      .then((liste) => setMonEntrepot(liste.find((e) => e.id === entrepotId)?.nom ?? ''))
+      .catch(() => undefined)
+  }, [entrepotId])
 
   const charger = useCallback(async () => {
     try {
@@ -49,7 +58,7 @@ export default function Commandes() {
   return (
     <>
       <div className="titre-page">
-        <h1>Commandes</h1>
+        <h1>{gestionnaire ? 'Commandes' : monEntrepot ? `Commandes de ${monEntrepot}` : 'Commandes à préparer'}</h1>
         {gestionnaire && (
           <button className="bouton principal" onClick={() => setCreation(true)}>
             Nouvelle commande
@@ -60,7 +69,7 @@ export default function Commandes() {
       <div className="filtres">
         <label className="case">
           <input type="checkbox" checked={historique} onChange={(e) => setHistorique(e.target.checked)} />
-          Afficher aussi les commandes terminées
+          {gestionnaire ? 'Afficher aussi les commandes terminées' : 'Afficher aussi les commandes déjà traitées (validées, rejetées, annulées)'}
         </label>
       </div>
 
@@ -79,7 +88,7 @@ export default function Commandes() {
             ? 'Aucune commande.'
             : gestionnaire
               ? 'Aucune commande en cours.'
-              : 'Aucune commande à préparer pour le moment.'}
+              : 'Aucune commande à préparer pour le moment. Cochez la case ci-dessus pour revoir celles déjà traitées.'}
         </p>
       )}
 
@@ -124,6 +133,11 @@ export default function Commandes() {
                     <span className={`pastille ${COULEUR_STATUT_COMMANDE[c.statut]}`}>
                       {LIBELLE_STATUT_COMMANDE[c.statut]}
                     </span>
+                    {c.prepare_par && c.prepare_le && (
+                      <div className="muet petit-texte">
+                        préparée par {c.prepare_par} le {formatDate.format(new Date(c.prepare_le))}
+                      </div>
+                    )}
                   </td>
                   <td className="actions">
                     <Link to={`/commandes/${c.id}`} className="bouton discret petit">

@@ -50,6 +50,8 @@ export interface Utilisateur {
   nom: string
   telephone: string | null
   role: Role
+  /** Entrepôt de rattachement d'un compte « suivi entrepôt » ; null = tous les entrepôts. */
+  entrepot_id: number | null
   actif: boolean
   doit_changer_mot_de_passe: boolean
   derniere_connexion: string | null

@@ -42,6 +42,8 @@ class UtilisateurLu(BaseModel):
     nom: str
     telephone: str | None
     role: Role
+    # Entrepôt de rattachement d'un compte « suivi entrepôt » ; None = tous les entrepôts.
+    entrepot_id: int | None = None
     actif: bool
     doit_changer_mot_de_passe: bool
     derniere_connexion: datetime | None
@@ -53,12 +55,14 @@ class UtilisateurCreation(BaseModel):
     nom: Nom
     telephone: Telephone = None
     role: Role
+    entrepot_id: int | None = None
 
 
 class UtilisateurModification(BaseModel):
     nom: Nom | None = None
     telephone: Telephone = None
     role: Role | None = None
+    entrepot_id: int | None = None
     actif: bool | None = None
 
 

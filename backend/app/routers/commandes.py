@@ -25,6 +25,7 @@ from app.models import (
     MouvementEntrepot,
     MouvementStock,
     PointDeVente,
+    Role,
     Utilisateur,
     maintenant,
 )
@@ -112,10 +113,23 @@ def _detail(db: Session, commande_id: int) -> CommandeLue:
     return _lues(db, Commande.id == commande_id, detail=True)[0]
 
 
-def _verrouiller(db: Session, commande_id: int, *statuts: str) -> Commande:
+def _son_entrepot(acteur: Utilisateur) -> int | None:
+    """L'entrepôt auquel un compte « suivi entrepôt » est limité ; None = aucune limite."""
+    return acteur.entrepot_id if acteur.role == Role.SUIVI_ENTREPOT.value else None
+
+
+def _controler_entrepot(acteur: Utilisateur, commande: Commande) -> None:
+    limite = _son_entrepot(acteur)
+    if limite is not None and commande.entrepot_id != limite:
+        raise erreur(403, "AUTRE_ENTREPOT", "Cette commande est préparée par un autre entrepôt que le vôtre.")
+
+
+def _verrouiller(db: Session, commande_id: int, *statuts: str, acteur: Utilisateur | None = None) -> Commande:
     commande = db.get(Commande, commande_id, with_for_update=True)
     if commande is None:
         raise erreur(404, "COMMANDE_INTROUVABLE", "Cette commande n'existe pas.")
+    if acteur is not None:
+        _controler_entrepot(acteur, commande)
     if statuts and commande.statut not in statuts:
         raise erreur(409, "STATUT_INCOMPATIBLE", "L'état de cette commande a changé. Rechargez la page.")
     return commande
@@ -128,9 +142,14 @@ def _nb_scannes(db: Session, commande_id: int) -> int:
 
 
 @router.get("")
-def lister(db: Db, _: Approvisionneur, ouvertes: bool = True, pdv_id: int | None = None) -> list[CommandeLue]:
-    """Par défaut les commandes en cours ; `ouvertes=false` donne les 300 dernières, tous états confondus."""
+def lister(db: Db, acteur: Approvisionneur, ouvertes: bool = True, pdv_id: int | None = None) -> list[CommandeLue]:
+    """Par défaut les commandes en cours ; `ouvertes=false` donne les 300 dernières, tous états confondus.
+
+    Un compte « suivi entrepôt » rattaché à un entrepôt ne reçoit que les commandes de cet entrepôt.
+    """
     filtres = []
+    if _son_entrepot(acteur) is not None:
+        filtres.append(Commande.entrepot_id == _son_entrepot(acteur))
     if ouvertes:
         filtres.append(Commande.statut.in_(OUVERTES))
     if pdv_id is not None:
@@ -139,9 +158,11 @@ def lister(db: Db, _: Approvisionneur, ouvertes: bool = True, pdv_id: int | None
 
 
 @router.get("/{commande_id}")
-def lire(commande_id: int, db: Db, _: Approvisionneur) -> CommandeLue:
-    if db.get(Commande, commande_id) is None:
+def lire(commande_id: int, db: Db, acteur: Approvisionneur) -> CommandeLue:
+    commande = db.get(Commande, commande_id)
+    if commande is None:
         raise erreur(404, "COMMANDE_INTROUVABLE", "Cette commande n'existe pas.")
+    _controler_entrepot(acteur, commande)
     return _detail(db, commande_id)
 
 
@@ -204,7 +225,7 @@ def lire_photo(fichier: UploadFile, _: Approvisionneur) -> list[NumeroPhoto]:
 @router.post("/{commande_id}/scans")
 def scanner(commande_id: int, donnees: Scan, db: Db, acteur: Approvisionneur) -> CommandeLue:
     """Ajoute un décodeur à la commande : son numéro est enregistré et il est pris sur le stock de l'entrepôt."""
-    commande = _verrouiller(db, commande_id, "A_PREPARER")
+    commande = _verrouiller(db, commande_id, "A_PREPARER", acteur=acteur)
     numero, motif = normaliser_numero(donnees.numero)
     if motif:
         raise erreur(400, "NUMERO_INVALIDE", motif)
@@ -267,9 +288,9 @@ def scanner(commande_id: int, donnees: Scan, db: Db, acteur: Approvisionneur) ->
 
 
 @router.delete("/{commande_id}/scans/{decodeur_id}")
-def retirer_scan(commande_id: int, decodeur_id: int, db: Db, _: Approvisionneur) -> CommandeLue:
+def retirer_scan(commande_id: int, decodeur_id: int, db: Db, acteur: Approvisionneur) -> CommandeLue:
     """Retire un décodeur scanné par erreur : son numéro est oublié et il redevient disponible."""
-    _verrouiller(db, commande_id, "A_PREPARER")
+    _verrouiller(db, commande_id, "A_PREPARER", acteur=acteur)
     lien = db.scalar(
         select(CommandeDecodeur).where(
             CommandeDecodeur.commande_id == commande_id, CommandeDecodeur.decodeur_id == decodeur_id
@@ -288,7 +309,7 @@ def retirer_scan(commande_id: int, decodeur_id: int, db: Db, _: Approvisionneur)
 @router.post("/{commande_id}/envoyer")
 def envoyer(commande_id: int, db: Db, acteur: Approvisionneur) -> CommandeLue:
     """La préparation est terminée : la commande part à la logistique pour validation."""
-    commande = _verrouiller(db, commande_id, "A_PREPARER")
+    commande = _verrouiller(db, commande_id, "A_PREPARER", acteur=acteur)
     scannes = _nb_scannes(db, commande.id)
     if scannes != commande.quantite:
         raise erreur(

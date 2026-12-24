@@ -31,6 +31,11 @@ class Utilisateur(Base):
     nom: Mapped[str] = mapped_column(String(120))
     telephone: Mapped[str | None] = mapped_column(String(30))
     role: Mapped[str] = mapped_column(String(20))
+    # Profil « suivi entrepôt » : l'entrepôt où il travaille. Il ne voit et ne prépare que ses commandes.
+    # Vide : les commandes de tous les entrepôts.
+    entrepot_id: Mapped[int | None] = mapped_column(
+        ForeignKey("entrepots.id", name="fk_utilisateurs_entrepot_id", ondelete="SET NULL")
+    )
     mot_de_passe_hash: Mapped[str] = mapped_column(String(255))
     actif: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     doit_changer_mot_de_passe: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")

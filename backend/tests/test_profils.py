@@ -189,3 +189,53 @@ def test_rapport_d_historique_sans_effet_sur_le_stock(client, logistique):
         data={"simulation": "true", "historique": "true"},
     )
     assert r.status_code == 422 and r.json()["detail"]["code"] == "HISTORIQUE_REFUSE"
+
+
+def test_suivi_entrepot_limite_a_son_entrepot(client, logistique):
+    creer("admin", Role.ADMIN)
+    admin = connecter(client, "admin")
+    pdvs(client, logistique)
+    pdv = client.get("/api/points-de-vente", headers=logistique).json()[0]
+    depots = []
+    for nom in ("Dépôt Boké", "Dépôt Kamsar"):
+        d = client.post("/api/entrepots", headers=logistique, json={"nom": nom}).json()
+        client.post(f"/api/entrepots/{d['id']}/entrees", headers=logistique, json={"quantite": 5})
+        depots.append(d["id"])
+    commandes = [
+        client.post("/api/commandes", headers=logistique, json={"pdv_id": pdv["id"], "entrepot_id": d, "quantite": 1}).json()["id"]
+        for d in depots
+    ]
+
+    r = client.post("/api/utilisateurs", headers=admin, json={"identifiant": "magasin", "nom": "Magasin", "role": "SUIVI_ENTREPOT", "entrepot_id": depots[0]})
+    assert r.status_code == 201 and r.json()["utilisateur"]["entrepot_id"] == depots[0]
+    compte = r.json()["utilisateur"]["id"]
+    client.post("/api/auth/connexion", json={"identifiant": "magasin", "mot_de_passe": r.json()["mot_de_passe_temporaire"]})
+    from app.database import SessionLocal
+    from app.models import Utilisateur
+    from app.security import hacher_mot_de_passe
+    from tests.conftest import MOT_DE_PASSE
+    with SessionLocal() as db:
+        u = db.get(Utilisateur, compte)
+        u.mot_de_passe_hash, u.doit_changer_mot_de_passe = hacher_mot_de_passe(MOT_DE_PASSE), False
+        db.commit()
+    magasin = connecter(client, "magasin")
+
+    # Il ne voit que les commandes de son entrepôt, et ne touche pas à celles des autres.
+    assert [c["id"] for c in client.get("/api/commandes", headers=magasin).json()] == [commandes[0]]
+    assert client.get(f"/api/commandes/{commandes[1]}", headers=magasin).json()["detail"]["code"] == "AUTRE_ENTREPOT"
+    assert client.post(f"/api/commandes/{commandes[1]}/scans", headers=magasin, json={"numero": "24410000000077"}).status_code == 403
+    assert client.post(f"/api/commandes/{commandes[1]}/envoyer", headers=magasin).status_code == 403
+    # Sa commande : il la prépare, l'envoie, et la retrouve une fois validée.
+    assert client.post(f"/api/commandes/{commandes[0]}/scans", headers=magasin, json={"numero": "24410000000078"}).status_code == 200
+    assert client.post(f"/api/commandes/{commandes[0]}/envoyer", headers=magasin).status_code == 200
+    assert client.post(f"/api/commandes/{commandes[0]}/valider", headers=logistique).status_code == 200
+    assert client.get("/api/commandes", headers=magasin).json() == []
+    faites = client.get("/api/commandes", headers=magasin, params={"ouvertes": "false"}).json()
+    assert [(c["id"], c["statut"], c["prepare_par"]) for c in faites] == [(commandes[0], "VALIDEE", "Magasin")]
+
+    # Sans entrepôt (ou avec un autre profil), aucune limite ; un entrepôt inconnu est refusé.
+    assert client.patch(f"/api/utilisateurs/{compte}", headers=admin, json={"entrepot_id": 9999}).json()["detail"]["code"] == "ENTREPOT_INTROUVABLE"
+    assert client.patch(f"/api/utilisateurs/{compte}", headers=admin, json={"entrepot_id": None}).json()["entrepot_id"] is None
+    assert len(client.get("/api/commandes", headers=magasin, params={"ouvertes": "false"}).json()) == 2
+    client.patch(f"/api/utilisateurs/{compte}", headers=admin, json={"entrepot_id": depots[1]})
+    assert client.patch(f"/api/utilisateurs/{compte}", headers=admin, json={"role": "LOGISTIQUE"}).json()["entrepot_id"] is None

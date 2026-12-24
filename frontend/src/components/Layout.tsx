@@ -68,7 +68,7 @@ export default function Layout() {
         { vers: '/', libelle: 'Tableau de bord', icone: 'accueil', fin: true },
         ...si(d.commandes, {
           vers: '/commandes',
-          libelle: d.validerCommandes ? 'Commandes' : 'Commandes à préparer',
+          libelle: 'Commandes',
           icone: 'commandes',
           attente: d.validerCommandes ? attente.commandes : 0,
         }),

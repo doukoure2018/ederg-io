@@ -4,7 +4,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.deps import Admin, Db, erreur, journaliser
-from app.models import Role, Utilisateur
+from app.models import Entrepot, Role, Utilisateur
 from app.routers.auth import revoquer_sessions
 from app.schemas import UtilisateurAvecMotDePasse, UtilisateurCreation, UtilisateurLu, UtilisateurModification
 from app.security import hacher_mot_de_passe, mot_de_passe_temporaire
@@ -17,6 +17,15 @@ def _trouver(db: Session, utilisateur_id: int) -> Utilisateur:
     if utilisateur is None:
         raise erreur(404, "UTILISATEUR_INTROUVABLE", "Ce compte n'existe pas.")
     return utilisateur
+
+
+def _entrepot_du_compte(db: Session, role: str, entrepot_id: int | None) -> int | None:
+    """Seul un compte « suivi entrepôt » est rattaché à un entrepôt ; pour les autres profils, rien."""
+    if role != Role.SUIVI_ENTREPOT.value or entrepot_id is None:
+        return None
+    if db.get(Entrepot, entrepot_id) is None:
+        raise erreur(422, "ENTREPOT_INTROUVABLE", "Cet entrepôt n'existe pas.")
+    return entrepot_id
 
 
 def _autres_admins_actifs(db: Session, sauf_id: int) -> int:
@@ -56,6 +65,7 @@ def creer(donnees: UtilisateurCreation, db: Db, admin: Admin) -> UtilisateurAvec
         nom=donnees.nom,
         telephone=donnees.telephone,
         role=donnees.role.value,
+        entrepot_id=_entrepot_du_compte(db, donnees.role.value, donnees.entrepot_id),
         mot_de_passe_hash=hacher_mot_de_passe(temporaire),
         doit_changer_mot_de_passe=True,
         cree_par_id=admin.id,
@@ -91,14 +101,23 @@ def modifier(utilisateur_id: int, donnees: UtilisateurModification, db: Db, admi
         if _autres_admins_actifs(db, utilisateur.id) == 0:
             raise erreur(400, "DERNIER_ADMIN", "Il doit rester au moins un administrateur actif.")
 
-    avant = {"nom": utilisateur.nom, "telephone": utilisateur.telephone, "role": utilisateur.role, "actif": utilisateur.actif}
+    avant = {
+        "nom": utilisateur.nom, "telephone": utilisateur.telephone, "role": utilisateur.role,
+        "actif": utilisateur.actif, "entrepot_id": utilisateur.entrepot_id,
+    }
     if champs.get("nom") is not None:
         utilisateur.nom = champs["nom"]
     if "telephone" in champs:
         utilisateur.telephone = champs["telephone"]
     utilisateur.role = nouveau_role
     utilisateur.actif = nouvel_etat
-    apres = {"nom": utilisateur.nom, "telephone": utilisateur.telephone, "role": utilisateur.role, "actif": utilisateur.actif}
+    utilisateur.entrepot_id = _entrepot_du_compte(
+        db, nouveau_role, champs["entrepot_id"] if "entrepot_id" in champs else utilisateur.entrepot_id
+    )
+    apres = {
+        "nom": utilisateur.nom, "telephone": utilisateur.telephone, "role": utilisateur.role,
+        "actif": utilisateur.actif, "entrepot_id": utilisateur.entrepot_id,
+    }
 
     if not utilisateur.actif:
         revoquer_sessions(db, utilisateur.id)

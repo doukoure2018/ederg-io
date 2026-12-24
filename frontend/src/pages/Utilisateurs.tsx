@@ -5,6 +5,7 @@ import {
   formatDate,
   LIBELLE_ROLE,
   messageErreur,
+  type Entrepot,
   type Role,
   type Utilisateur,
   type UtilisateurAvecMotDePasse,
@@ -17,7 +18,7 @@ const AIDE_ROLE: Record<Role, string> = {
   ADMIN: 'Tous les droits, y compris la gestion des comptes.',
   LOGISTIQUE: 'Entrepôts, commandes, décodeurs transférés, points de vente, import des rapports, traitement des écarts.',
   COMMERCIAL: 'Saisit les objectifs du mois, importe les rapports, suit les points de vente. Ne voit pas les commandes.',
-  SUIVI_ENTREPOT: 'Prépare les commandes (scan des décodeurs) ; lit le tableau de bord, les écarts, les performances et le suivi mensuel.',
+  SUIVI_ENTREPOT: 'Prépare les commandes de son entrepôt (scan des décodeurs) et voit celles qu’il a déjà traitées ; lit le tableau de bord, les écarts, les performances et le suivi mensuel.',
 }
 
 type Dialogue =
@@ -62,6 +63,14 @@ export default function Utilisateurs() {
   }, [liste, recherche, role, inactifs])
 
   const nbInactifs = (liste ?? []).filter((u) => !u.actif).length
+
+  // Pour nommer l'entrepôt d'un compte « suivi entrepôt » et le proposer dans le formulaire.
+  const [entrepots, setEntrepots] = useState<Entrepot[]>([])
+  useEffect(() => {
+    api<Entrepot[]>('/api/entrepots')
+      .then(setEntrepots)
+      .catch(() => setEntrepots([]))
+  }, [])
 
   return (
     <>
@@ -137,7 +146,12 @@ export default function Utilisateurs() {
                   <td data-libelle="Identifiant">
                     <code>{u.identifiant}</code>
                   </td>
-                  <td data-libelle="Profil">{LIBELLE_ROLE[u.role]}</td>
+                  <td data-libelle="Profil">
+                    {LIBELLE_ROLE[u.role]}
+                    {u.role === 'SUIVI_ENTREPOT' && (
+                      <div className="muet petit-texte">{entrepots.find((e) => e.id === u.entrepot_id)?.nom ?? 'Tous les entrepôts'}</div>
+                    )}
+                  </td>
                   <td data-libelle="État">
                     {!u.actif ? (
                       <span className="pastille gris">Désactivé</span>
@@ -177,6 +191,7 @@ export default function Utilisateurs() {
 
       {dialogue?.type === 'creation' && (
         <Formulaire
+          entrepots={entrepots}
           onFermer={() => setDialogue(null)}
           onCree={(resultat) => {
             setDialogue({ type: 'mot-de-passe', resultat, creation: true })
@@ -187,6 +202,7 @@ export default function Utilisateurs() {
       )}
       {dialogue?.type === 'edition' && (
         <Formulaire
+          entrepots={entrepots}
           utilisateur={dialogue.utilisateur}
           estMoi={dialogue.utilisateur.id === moi?.id}
           onFermer={() => setDialogue(null)}
@@ -220,6 +236,7 @@ export default function Utilisateurs() {
 
 function Formulaire(props: {
   utilisateur?: Utilisateur
+  entrepots: Entrepot[]
   estMoi?: boolean
   onFermer: () => void
   onCree: (r: UtilisateurAvecMotDePasse) => void
@@ -231,6 +248,8 @@ function Formulaire(props: {
   const [telephone, setTelephone] = useState(utilisateur?.telephone ?? '')
   const [role, setRole] = useState<Role>(utilisateur?.role ?? 'LOGISTIQUE')
   const [actif, setActif] = useState(utilisateur?.actif ?? true)
+  const [entrepot, setEntrepot] = useState(utilisateur?.entrepot_id ? String(utilisateur.entrepot_id) : '')
+  const entrepotId = role === 'SUIVI_ENTREPOT' && entrepot ? Number(entrepot) : null
   const [erreur, setErreur] = useState('')
   const [envoi, setEnvoi] = useState(false)
 
@@ -243,14 +262,14 @@ function Formulaire(props: {
         await api(`/api/utilisateurs/${utilisateur.id}`, {
           method: 'PATCH',
           // Son propre profil et son propre état ne sont pas modifiables : on ne les envoie pas.
-          body: { nom, telephone: telephone || null, ...(estMoi ? {} : { role, actif }) },
+          body: { nom, telephone: telephone || null, ...(estMoi ? {} : { role, actif, entrepot_id: entrepotId }) },
         })
         props.onModifie()
       } else {
         props.onCree(
           await api<UtilisateurAvecMotDePasse>('/api/utilisateurs', {
             method: 'POST',
-            body: { identifiant, nom, telephone: telephone || null, role },
+            body: { identifiant, nom, telephone: telephone || null, role, entrepot_id: entrepotId },
           }),
         )
       }
@@ -298,6 +317,25 @@ function Formulaire(props: {
           <span className="aide">{AIDE_ROLE[role]}</span>
           {estMoi && <span className="aide">Vous ne pouvez pas modifier votre propre profil.</span>}
         </label>
+        {role === 'SUIVI_ENTREPOT' && (
+          <label className="champ">
+            Entrepôt
+            <select value={entrepot} onChange={(e) => setEntrepot(e.target.value)}>
+              <option value="">Tous les entrepôts</option>
+              {props.entrepots
+                .filter((e) => e.actif || String(e.id) === entrepot)
+                .map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.nom}
+                  </option>
+                ))}
+            </select>
+            <span className="aide">
+              Rattaché à un entrepôt, ce compte ne voit et ne prépare que les commandes de cet entrepôt, en cours comme
+              terminées.
+            </span>
+          </label>
+        )}
         {utilisateur && !estMoi && (
           <label className="case">
             <input type="checkbox" checked={actif} onChange={(e) => setActif(e.target.checked)} />
