@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.deps import Commercial, Db, Lecteur, erreur, journaliser
 from app.models import ImportRapport, ObjectifMensuel, PointDeVente, RapportLigne, Utilisateur
 from app.routers.tableau import _OPERATION, _TNT, JOUR, REABONNEMENTS, activite_par_pdv, couverture, dans_la_periode
-from app.schemas import ChiffresMensuels, JourMensuel, ObjectifPdv, ObjectifsPdv, RapportMensuel
+from app.schemas import ChiffresMensuels, JourMensuel, ObjectifPdv, ObjectifsPdv, RapportMensuel, VoletPdv, VoletReseau
 
 router = APIRouter(prefix="/api/suivi-mensuel", tags=["suivi mensuel"])
 
@@ -93,17 +93,12 @@ def rapport_mensuel(db: Session, premier: date) -> RapportMensuel:
     )
 
 
-def _somme(*valeurs: int | None) -> int | None:
-    """Objectif satellite + objectif TNT ; None si aucun des deux n'est saisi."""
-    saisis = [v for v in valeurs if v is not None]
-    return sum(saisis) if saisis else None
-
-
 def objectifs_par_pdv(db: Session, premier: date) -> ObjectifsPdv:
-    """L'objectif de chaque point de vente, selon la règle du responsable commercial :
+    """L'objectif de chaque point de vente, selon la règle du classeur « calcul objectif » :
 
-    objectif du point de vente = (son réalisé du mois précédent ÷ réalisé de tout le réseau ce mois-là)
-    × objectif global du mois. Recrutements et réabonnements sont répartis séparément.
+    objectif du point de vente = son réalisé du mois précédent ÷ objectif global du mois précédent
+    × objectif global du mois. Satellite et TNT sont calculés à part, recrutements et réabonnements aussi.
+    Si l'objectif du mois précédent n'a pas été saisi, on divise par le réalisé de tout le réseau.
     """
     dernier = premier.replace(day=calendar.monthrange(premier.year, premier.month)[1])
     fin_reference = premier - timedelta(days=1)
@@ -111,22 +106,50 @@ def objectifs_par_pdv(db: Session, premier: date) -> ObjectifsPdv:
 
     reference = {a.numdist: a for a in activite_par_pdv(db, debut_reference, fin_reference)}
     courant = {a.numdist: a for a in activite_par_pdv(db, premier, dernier)}
-    recrut = lambda a: a.recrutements + a.recrutements_tnt if a else 0  # noqa: E731
-    reabo = lambda a: a.reabonnements + a.reabonnements_tnt if a else 0  # noqa: E731
-    total_recrut = sum(recrut(a) for a in reference.values())
-    total_reabo = sum(reabo(a) for a in reference.values())
+    objectifs = db.scalar(select(ObjectifMensuel).where(ObjectifMensuel.mois == premier))
+    passes = db.scalar(select(ObjectifMensuel).where(ObjectifMensuel.mois == debut_reference))
 
-    ligne = db.scalar(select(ObjectifMensuel).where(ObjectifMensuel.mois == premier))
-    objectif_recrut = _somme(ligne.recrut_sat, ligne.recrut_tnt) if ligne else None
-    objectif_reabo = _somme(ligne.reabo_sat, ligne.reabo_tnt) if ligne else None
+    # Pour chaque volet : (champ recrutements, champ réabonnements) de l'activité, puis des objectifs.
+    volets = {
+        "satellite": (("recrutements", "reabonnements"), ("recrut_sat", "reabo_sat")),
+        "tnt": (("recrutements_tnt", "reabonnements_tnt"), ("recrut_tnt", "reabo_tnt")),
+    }
+    reseau: dict[str, VoletReseau] = {}
+    regles: dict[str, list[tuple[str, int | None, int | None]]] = {}
+    for nom, (champs, colonnes) in volets.items():
+        valeurs, regles[nom] = {}, []
+        for sorte, champ, colonne in zip(("recrut", "reabo"), champs, colonnes):
+            total = sum(getattr(a, champ) for a in reference.values())
+            objectif = getattr(objectifs, colonne) if objectifs else None
+            passe = getattr(passes, colonne) if passes else None
+            diviseur = passe or total or None
+            valeurs |= {
+                f"objectif_{sorte}": objectif,
+                f"diviseur_{sorte}": diviseur,
+                f"diviseur_{sorte}_est_objectif": bool(passe),
+                f"total_reference_{sorte}": total,
+            }
+            regles[nom].append((champ, diviseur, objectif))
+        reseau[nom] = VoletReseau(**valeurs)
 
-    def part(realise: int, total: int, objectif: int | None) -> int | None:
-        return round(realise / total * objectif) if objectif is not None and total else None
+    def volet(nom: str, avant, ce_mois) -> VoletPdv:
+        (c_recrut, d_recrut, o_recrut), (c_reabo, d_reabo, o_reabo) = regles[nom]
+        fait = lambda activite, champ: getattr(activite, champ) if activite else 0  # noqa: E731
+        part = lambda realise, diviseur, objectif: (  # noqa: E731
+            round(realise / diviseur * objectif) if objectif is not None and diviseur else None
+        )
+        return VoletPdv(
+            reference_recrut=fait(avant, c_recrut),
+            reference_reabo=fait(avant, c_reabo),
+            objectif_recrut=part(fait(avant, c_recrut), d_recrut, o_recrut),
+            objectif_reabo=part(fait(avant, c_reabo), d_reabo, o_reabo),
+            realise_recrut=fait(ce_mois, c_recrut),
+            realise_reabo=fait(ce_mois, c_reabo),
+        )
 
     pdvs = {p.numero: p for p in db.scalars(select(PointDeVente).where(PointDeVente.numero.is_not(None)))}
-    numeros = {n for n, p in pdvs.items() if p.actif} | set(reference) | set(courant)
     lignes = []
-    for numero in numeros:
+    for numero in {n for n, p in pdvs.items() if p.actif} | set(reference) | set(courant):
         pdv, avant, ce_mois = pdvs.get(numero), reference.get(numero), courant.get(numero)
         lignes.append(
             ObjectifPdv(
@@ -134,24 +157,18 @@ def objectifs_par_pdv(db: Session, premier: date) -> ObjectifsPdv:
                 nom=pdv.nom if pdv else (avant or ce_mois).nom,
                 pdv_id=pdv.id if pdv else None,
                 localite=pdv.localite if pdv else None,
-                reference_recrut=recrut(avant),
-                reference_reabo=reabo(avant),
-                objectif_recrut=part(recrut(avant), total_recrut, objectif_recrut),
-                objectif_reabo=part(reabo(avant), total_reabo, objectif_reabo),
-                realise_recrut=recrut(ce_mois),
-                realise_reabo=reabo(ce_mois),
+                satellite=volet("satellite", avant, ce_mois),
+                tnt=volet("tnt", avant, ce_mois),
             )
         )
-    lignes.sort(key=lambda l: (-l.reference_reabo, -l.reference_recrut, l.nom or ""))
+    lignes.sort(key=lambda l: (-l.satellite.reference_reabo, -l.satellite.reference_recrut, l.nom or ""))
     return ObjectifsPdv(
         mois=premier,
         mois_reference=debut_reference,
         reference_jours_importes=len(couverture(db, debut_reference, fin_reference)),
         reference_jours=fin_reference.day,
-        objectif_recrut=objectif_recrut,
-        objectif_reabo=objectif_reabo,
-        total_reference_recrut=total_recrut,
-        total_reference_reabo=total_reabo,
+        satellite=reseau["satellite"],
+        tnt=reseau["tnt"],
         points_de_vente=lignes,
     )
 

@@ -27,6 +27,29 @@ const jourDe = (iso: string) => {
 
 const valeur = (n: number | null | undefined) => (n == null ? '' : formatNombre.format(n))
 
+type Onglet = 'jours' | 'pdv'
+
+/** Regroupe les jours sans rapport qui se suivent : « du 01 au 18 » tient en une ligne au lieu de dix-huit. */
+function regrouper(jours: Suivi['jours']) {
+  const blocs: ({ type: 'jour'; jour: Suivi['jours'][number] } | { type: 'trou'; du: string; au: string; nombre: number })[] = []
+  for (const j of jours) {
+    const dernier = blocs[blocs.length - 1]
+    if (j.chiffres) blocs.push({ type: 'jour', jour: j })
+    else if (dernier?.type === 'trou') {
+      dernier.au = j.jour
+      dernier.nombre += 1
+    } else blocs.push({ type: 'trou', du: j.jour, au: j.jour, nombre: 1 })
+  }
+  return blocs
+}
+
+const COURT = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit' })
+const court = (iso: string) => {
+  const [a, m, j] = iso.split('-').map(Number)
+  return COURT.format(new Date(a, m - 1, j))
+}
+const isoLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
 /** Le tableau du mois : une ligne par jour, comparé aux objectifs saisis par le responsable commercial. */
 export default function SuiviMensuel() {
   const [mois, setMois] = useState(CE_MOIS())
@@ -35,9 +58,11 @@ export default function SuiviMensuel() {
   const [edition, setEdition] = useState(false)
   const [message, setMessage] = useState('')
   const [parPdv, setParPdv] = useState<ObjectifsPdv | null>(null)
+  const [onglet, setOnglet] = useState<Onglet>('jours')
   const { utilisateur } = useAuth()
   // Seul le responsable commercial (ou l'administrateur) saisit les objectifs ; les autres les lisent.
   const saisit = !!utilisateur && droits(utilisateur.role).objectifs
+  const importe = !!utilisateur && droits(utilisateur.role).reseau
 
   const charger = useCallback(async () => {
     try {
@@ -62,16 +87,30 @@ export default function SuiviMensuel() {
 
   const suivis = suivi ? COLONNES_MENSUEL.filter((c) => suivi.objectifs[c.cle] != null) : []
   const enCours = mois === CE_MOIS()
+  const [annee, numero] = mois.split('-').map(Number)
+  const joursDuMois = new Date(annee, numero, 0).getDate()
+  const aujourdHui = isoLocal(new Date())
+
+  // Le calendrier du mois : chaque jour est couvert par un rapport, manquant, ou pas encore arrivé.
+  // Le rapport d'une journée arrive le lendemain : aujourd'hui n'est donc jamais « manquant ».
+  const couverts = new Set((suivi?.jours ?? []).filter((j) => j.chiffres).map((j) => j.jour))
+  const calendrier = Array.from({ length: joursDuMois }, (_, i) => {
+    const iso = `${mois}-${String(i + 1).padStart(2, '0')}`
+    return { iso, numero: i + 1, etat: couverts.has(iso) ? 'couvert' : iso >= aujourdHui ? 'a-venir' : 'manquant' }
+  })
+  const nbCouverts = calendrier.filter((j) => j.etat === 'couvert').length
+  const manquants = calendrier.filter((j) => j.etat === 'manquant')
+  const trous = regrouper(manquants.length ? (suivi?.jours ?? []).filter((j) => j.jour < aujourdHui) : []).filter((b) => b.type === 'trou')
+  const complet = nbCouverts === joursDuMois
   // Jours qui restent dans le mois en cours, aujourd'hui compris : sert au rythme à tenir.
-  const joursRestants = enCours ? new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate() - new Date().getDate() + 1 : 0
-  const manquants = suivi ? suivi.jours.filter((j) => j.chiffres === null).length : 0
+  const joursRestants = enCours ? joursDuMois - new Date().getDate() + 1 : 0
 
   return (
     <>
       <div className="titre-page">
         <h1>Suivi mensuel</h1>
         <div className="actions-titre">
-          <BoutonExport chemin={`/api/exports/suivi-mensuel?mois=${mois}`} />
+          <BoutonExport chemin={onglet === 'pdv' ? `/api/exports/objectifs-pdv?mois=${mois}` : `/api/exports/suivi-mensuel?mois=${mois}`} />
           {saisit && (
             <button className="bouton principal" onClick={() => setEdition(true)} disabled={!suivi}>
               {suivi?.objectifs_definis ? 'Modifier les objectifs' : 'Définir les objectifs'}
@@ -79,10 +118,6 @@ export default function SuiviMensuel() {
           )}
         </div>
       </div>
-      <p className="muet">
-        Les chiffres de chaque jour viennent des rapports Canal+ importés (journaliers, hebdomadaires ou mensuels) ; les
-        objectifs du mois sont saisis ici par le responsable commercial, en début de mois.
-      </p>
 
       <div className="filtres choix-mois">
         <button type="button" className="bouton discret petit" aria-label="Mois précédent" onClick={() => setMois(decaler(mois, -1))}>
@@ -116,6 +151,58 @@ export default function SuiviMensuel() {
 
       {suivi && (
         <>
+          <section className="carte couverture" aria-label="Rapports importés ce mois">
+            <div className="couverture-tete">
+              <p>
+                <strong>
+                  {nbCouverts} jour{nbCouverts > 1 ? 's' : ''} sur {joursDuMois}
+                </strong>{' '}
+                couvert{nbCouverts > 1 ? 's' : ''} par un rapport Canal+
+              </p>
+              <p className="couverture-legende">
+                <span>
+                  <i className="couvert" /> importé
+                </span>
+                <span>
+                  <i className="manquant" /> manquant
+                </span>
+                {enCours && (
+                  <span>
+                    <i className="a-venir" /> à venir
+                  </span>
+                )}
+              </p>
+            </div>
+            <ol className="calendrier-mois">
+              {calendrier.map((j) => (
+                <li
+                  key={j.iso}
+                  className={j.etat}
+                  title={`${jourDe(j.iso)} : ${j.etat === 'couvert' ? 'rapport importé' : j.etat === 'manquant' ? 'rapport manquant' : 'à venir'}`}
+                >
+                  {j.numero}
+                </li>
+              ))}
+            </ol>
+            {manquants.length > 0 ? (
+              <p className="couverture-manque">
+                <strong>
+                  {manquants.length} jour{manquants.length > 1 ? 's' : ''} sans rapport
+                </strong>{' '}
+                :{' '}
+                {trous
+                  .map((t) => (t.type === 'trou' ? (t.nombre === 1 ? `le ${court(t.du)}` : `du ${court(t.du)} au ${court(t.au)}`) : ''))
+                  .join(', ')}
+                . Tant qu’ils manquent, le réalisé et les pourcentages sont sous-estimés.{' '}
+                {importe && <Lien to="/rapports">Importer les rapports</Lien>}
+              </p>
+            ) : (
+              <p className="muet petit-texte couverture-manque">
+                {complet ? 'Le mois est entièrement importé.' : 'Tous les rapports attendus à ce jour sont importés.'}
+              </p>
+            )}
+          </section>
+
           {!suivi.objectifs_definis && (
             <p className="alerte ambre" role="status">
               {saisit ? (
@@ -141,6 +228,9 @@ export default function SuiviMensuel() {
                 const realise = suivi.realise[c.cle] ?? 0
                 const reste = suivi.reste[c.cle] ?? 0
                 const pct = suivi.pourcentage[c.cle] ?? 0
+                // Ce que donnerait le mois entier au rythme des jours importés.
+                const projection = nbCouverts > 0 && !complet ? Math.round((realise / nbCouverts) * joursDuMois) : null
+                const pctProjection = projection != null && objectif > 0 ? Math.round((100 * projection) / objectif) : null
                 return (
                   <section key={c.cle} aria-label={c.libelle}>
                     <h2>{c.libelle}</h2>
@@ -167,103 +257,136 @@ export default function SuiviMensuel() {
                           ? `Reste ${formatNombre.format(reste)} : environ ${formatNombre.format(Math.ceil(reste / joursRestants))} par jour sur les ${joursRestants} jour(s) qui restent.`
                           : `Reste ${formatNombre.format(reste)}.`}
                     </p>
+                    {projection != null && pctProjection != null && reste > 0 && (
+                      <p className={`projection ${pctProjection >= 100 ? 'bonne' : 'basse'}`}>
+                        Au rythme des {nbCouverts} jour{nbCouverts > 1 ? 's' : ''} importé{nbCouverts > 1 ? 's' : ''} :{' '}
+                        <strong>
+                          {formatNombre.format(projection)} sur le mois, soit {pctProjection}&nbsp;%
+                        </strong>
+                      </p>
+                    )}
                   </section>
                 )
               })}
             </div>
           )}
 
-          <p className="muet petit-texte">
-            {suivi.jours_importes} jour(s) couverts par un rapport importé
-            {manquants > 0 ? `, ${manquants} sans rapport (non comptés)` : ''}. Colonne VAD :{' '}
-            {suivi.points_de_vente_vad.length > 0
-              ? suivi.points_de_vente_vad.join(', ')
-              : 'aucun point de vente n’est marqué VAD (à cocher dans la fiche du point de vente)'}
-            .
-            {suivi.objectifs_definis && suivi.objectifs_par && suivi.objectifs_le
-              ? ` Objectifs saisis par ${suivi.objectifs_par} le ${formatDate.format(new Date(suivi.objectifs_le))}.`
-              : ''}
-          </p>
+          <div className="onglets-page">
+            <div className="segments" role="tablist" aria-label="Présentation">
+              <button role="tab" aria-selected={onglet === 'jours'} className={onglet === 'jours' ? 'actif' : undefined} onClick={() => setOnglet('jours')}>
+                Jour par jour
+              </button>
+              <button role="tab" aria-selected={onglet === 'pdv'} className={onglet === 'pdv' ? 'actif' : undefined} onClick={() => setOnglet('pdv')}>
+                Par point de vente{parPdv ? ` (${parPdv.points_de_vente.length})` : ''}
+              </button>
+            </div>
+            <p className="muet petit-texte">
+              {suivi.objectifs_definis && suivi.objectifs_par && suivi.objectifs_le
+                ? `Objectifs saisis par ${suivi.objectifs_par} le ${formatDate.format(new Date(suivi.objectifs_le))}.`
+                : 'Les objectifs du mois sont saisis par le responsable commercial.'}
+            </p>
+          </div>
 
-          <div className="tableau-defilant">
-            <table className="tableau en-grille suivi-mensuel">
-              <thead>
-                <tr>
-                  <th>Désignation</th>
-                  {COLONNES_MENSUEL.map((c) => (
-                    <th key={c.cle} className="nombre" title={`${c.libelle} (${c.aide})`}>
-                      {c.court}
-                    </th>
-                  ))}
-                </tr>
-                <tr className="ligne-objectif">
-                  <th>Objectif</th>
-                  {COLONNES_MENSUEL.map((c) => (
-                    <td key={c.cle} className="nombre">
-                      {valeur(suivi.objectifs[c.cle])}
-                    </td>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {suivi.jours.map((j) =>
-                  j.chiffres ? (
-                    <tr key={j.jour}>
-                      <td data-libelle="Jour">
-                        <Lien to={`/rapports/${j.import_id}`}>{jourDe(j.jour)}</Lien>
-                      </td>
+          {onglet === 'jours' && (
+            <>
+              <div className="tableau-defilant">
+                <table className="tableau en-grille suivi-mensuel">
+                  <thead>
+                    <tr>
+                      <th>Désignation</th>
                       {COLONNES_MENSUEL.map((c) => (
-                        <td key={c.cle} data-libelle={c.court} className="nombre">
-                          {j.chiffres![c.cle] === 0 ? <span className="muet">0</span> : valeur(j.chiffres![c.cle])}
+                        <th key={c.cle} className="nombre" title={`${c.libelle} (${c.aide})`}>
+                          {c.court}
+                        </th>
+                      ))}
+                    </tr>
+                    <tr className="ligne-objectif">
+                      <th>Objectif</th>
+                      {COLONNES_MENSUEL.map((c) => (
+                        <td key={c.cle} className="nombre">
+                          {valeur(suivi.objectifs[c.cle])}
                         </td>
                       ))}
                     </tr>
-                  ) : (
-                    <tr key={j.jour} className="jour-sans-rapport">
-                      <td data-libelle="Jour">{jourDe(j.jour)}</td>
-                      <td colSpan={COLONNES_MENSUEL.length} className="muet">
-                        Rapport non importé
+                  </thead>
+                  <tbody>
+                    {regrouper(suivi.jours.filter((j) => j.chiffres || j.jour < aujourdHui)).map((b) =>
+                      b.type === 'jour' ? (
+                        <tr key={b.jour.jour}>
+                          <td data-libelle="Jour">
+                            <Lien to={`/rapports/${b.jour.import_id}`}>{jourDe(b.jour.jour)}</Lien>
+                          </td>
+                          {COLONNES_MENSUEL.map((c) => (
+                            <td key={c.cle} data-libelle={c.court} className="nombre">
+                              {b.jour.chiffres![c.cle] === 0 ? <span className="muet">0</span> : valeur(b.jour.chiffres![c.cle])}
+                            </td>
+                          ))}
+                        </tr>
+                      ) : (
+                        <tr key={b.du} className="jour-sans-rapport">
+                          <td data-libelle="Jours">{b.nombre === 1 ? jourDe(b.du) : `${court(b.du)} au ${court(b.au)}`}</td>
+                          <td colSpan={COLONNES_MENSUEL.length} className="muet">
+                            {b.nombre === 1 ? 'Rapport non importé' : `${b.nombre} jours sans rapport importé`}
+                          </td>
+                        </tr>
+                      ),
+                    )}
+                    {enCours && !couverts.has(aujourdHui) && (
+                      <tr className="jour-sans-rapport">
+                        <td data-libelle="Jour">{jourDe(aujourdHui)}</td>
+                        <td colSpan={COLONNES_MENSUEL.length} className="muet">
+                          Aujourd’hui : le rapport arrive demain
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                  <tfoot>
+                    <tr className="ligne-realise">
+                      <td>
+                        <strong>Réalisé</strong>
                       </td>
+                      {COLONNES_MENSUEL.map((c) => (
+                        <td key={c.cle} className="nombre">
+                          <strong>{valeur(suivi.realise[c.cle])}</strong>
+                        </td>
+                      ))}
                     </tr>
-                  ),
-                )}
-              </tbody>
-              <tfoot>
-                <tr className="ligne-realise">
-                  <td>
-                    <strong>Réalisé</strong>
-                  </td>
-                  {COLONNES_MENSUEL.map((c) => (
-                    <td key={c.cle} className="nombre">
-                      <strong>{valeur(suivi.realise[c.cle])}</strong>
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td>
-                    <strong>Reste à réaliser</strong>
-                  </td>
-                  {COLONNES_MENSUEL.map((c) => (
-                    <td key={c.cle} className="nombre">
-                      {valeur(suivi.reste[c.cle])}
-                    </td>
-                  ))}
-                </tr>
-                <tr>
-                  <td>
-                    <strong>% de l’objectif</strong>
-                  </td>
-                  {COLONNES_MENSUEL.map((c) => (
-                    <td key={c.cle} className="nombre">
-                      {suivi.pourcentage[c.cle] != null ? <strong>{suivi.pourcentage[c.cle]} %</strong> : ''}
-                    </td>
-                  ))}
-                </tr>
-              </tfoot>
-            </table>
-          </div>
+                    <tr>
+                      <td>
+                        <strong>Reste à réaliser</strong>
+                      </td>
+                      {COLONNES_MENSUEL.map((c) => (
+                        <td key={c.cle} className="nombre">
+                          {valeur(suivi.reste[c.cle])}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td>
+                        <strong>% de l’objectif</strong>
+                      </td>
+                      {COLONNES_MENSUEL.map((c) => (
+                        <td key={c.cle} className="nombre">
+                          {suivi.pourcentage[c.cle] != null ? <strong>{suivi.pourcentage[c.cle]} %</strong> : ''}
+                        </td>
+                      ))}
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+              <p className="muet petit-texte">
+                Colonnes VAD :{' '}
+                {suivi.points_de_vente_vad.length > 0
+                  ? suivi.points_de_vente_vad.join(', ')
+                  : 'aucun point de vente n’est marqué VAD (à cocher dans la fiche du point de vente)'}
+                .
+              </p>
+            </>
+          )}
 
-          {parPdv && <ObjectifsParPdv donnees={parPdv} mois={mois} saisit={saisit} />}
+          {onglet === 'pdv' && parPdv && (
+            <ObjectifsParPdv donnees={parPdv} mois={mois} saisit={saisit} importe={importe} rythme={joursDuMois > 0 ? nbCouverts / joursDuMois : 0} joursCouverts={nbCouverts} />
+          )}
         </>
       )}
 
@@ -285,66 +408,133 @@ export default function SuiviMensuel() {
   )
 }
 
-const pct = (realise: number, objectif: number | null) => (objectif ? `${Math.round((100 * realise) / objectif)}\u00a0%` : '')
+const taux = (realise: number, objectif: number | null) => (objectif ? (100 * realise) / objectif : null)
+
+type Filtre = 'tous' | 'avance' | 'retard' | 'sans'
+type Tri = 'objectif' | 'reabo-haut' | 'reabo-bas' | 'recrut-haut' | 'recrut-bas'
+
+/** Avancement d'un point de vente : le pourcentage, une barre, et un repère là où il devrait être à ce jour. */
+function Avancement({ realise, objectif, rythme }: { realise: number; objectif: number | null; rythme: number }) {
+  const t = taux(realise, objectif)
+  if (t == null) return <span className="muet">—</span>
+  const enAvance = t >= 100 * rythme
+  return (
+    <span className="avancement" title={`${Math.round(t)} % de l’objectif ; attendu à ce jour : ${Math.round(100 * rythme)} %`}>
+      <span className="avancement-barre" aria-hidden="true">
+        <i className={t >= 100 ? 'atteint' : enAvance ? 'avance' : 'retard'} style={{ width: `${Math.min(t, 100)}%` }} />
+        {rythme > 0 && rythme < 1 && <b style={{ left: `${100 * rythme}%` }} />}
+      </span>
+      <span>{Math.round(t)}&nbsp;%</span>
+    </span>
+  )
+}
 
 /**
  * L'objectif de chaque point de vente, selon la règle du classeur « calcul objectif » :
  * sa part dans le réalisé du mois précédent, appliquée à l'objectif global du mois.
  */
-function ObjectifsParPdv({ donnees, mois, saisit }: { donnees: ObjectifsPdv; mois: string; saisit: boolean }) {
+function ObjectifsParPdv(props: { donnees: ObjectifsPdv; mois: string; saisit: boolean; importe: boolean; rythme: number; joursCouverts: number }) {
+  const { donnees, mois, saisit, importe, rythme } = props
   const [recherche, setRecherche] = useState('')
+  const [filtre, setFiltre] = useState<Filtre>('tous')
+  const [tri, setTri] = useState<Tri>('objectif')
+  const [volet, setVolet] = useState<'satellite' | 'tnt'>('satellite')
+  const v = donnees[volet]
+  const nomVolet = volet === 'satellite' ? 'satellite' : 'TNT'
   const reference = nomMois(donnees.mois_reference.slice(0, 7))
   const incomplet = donnees.reference_jours_importes < donnees.reference_jours
-  const sansObjectif = donnees.objectif_recrut == null && donnees.objectif_reabo == null
+  const sansObjectif = v.objectif_recrut == null && v.objectif_reabo == null
+
+  // « Dans le rythme » : le point de vente a fait au moins la part de son objectif qui correspond aux jours importés.
+  const dansLeRythme = (p: ObjectifsPdv['points_de_vente'][number]) => {
+    const t = taux(p[volet].realise_reabo, p[volet].objectif_reabo)
+    return t != null && t >= 100 * rythme
+  }
+  const avecObjectif = donnees.points_de_vente.filter((p) => p[volet].objectif_reabo)
+  const nbAvance = avecObjectif.filter(dansLeRythme).length
+  const nbSans = donnees.points_de_vente.length - avecObjectif.length
+
   const cherche = recherche.trim().toLowerCase()
-  const lignes = donnees.points_de_vente.filter(
-    (p) => !cherche || (p.nom ?? '').toLowerCase().includes(cherche) || p.numdist.includes(cherche) || (p.localite ?? '').toLowerCase().includes(cherche),
-  )
+  const lignes = donnees.points_de_vente
+    .filter((p) => !cherche || (p.nom ?? '').toLowerCase().includes(cherche) || p.numdist.includes(cherche) || (p.localite ?? '').toLowerCase().includes(cherche))
+    .filter((p) => (filtre === 'tous' ? true : filtre === 'sans' ? !p[volet].objectif_reabo : !!p[volet].objectif_reabo && dansLeRythme(p) === (filtre === 'avance')))
+  // L'ordre reçu est celui du satellite : côté TNT, on reclasse sur le réalisé TNT du mois passé.
+  if (tri === 'objectif' && volet === 'tnt') {
+    lignes.sort((x, y) => y.tnt.reference_reabo - x.tnt.reference_reabo || y.tnt.reference_recrut - x.tnt.reference_recrut)
+  }
+  if (tri !== 'objectif') {
+    const reabo = tri.startsWith('reabo')
+    const sens = tri.endsWith('haut') ? -1 : 1
+    const cle = (p: ObjectifsPdv['points_de_vente'][number]) =>
+      reabo ? taux(p[volet].realise_reabo, p[volet].objectif_reabo) : taux(p[volet].realise_recrut, p[volet].objectif_recrut)
+    // Les points de vente sans objectif vont toujours à la fin.
+    lignes.sort((a, b) => {
+      const [x, y] = [cle(a), cle(b)]
+      return x == null ? 1 : y == null ? -1 : sens * (x - y)
+    })
+  }
+  const somme = (cle: 'reference_recrut' | 'objectif_recrut' | 'realise_recrut' | 'reference_reabo' | 'objectif_reabo' | 'realise_reabo') =>
+    lignes.reduce((total, p) => total + (p[volet][cle] ?? 0), 0)
 
   return (
     <section className="objectifs-pdv">
-      <div className="section-titre">
-        <h2>Objectifs par point de vente</h2>
-        <BoutonExport chemin={`/api/exports/objectifs-pdv?mois=${mois}`} />
+      <div className="segments" role="group" aria-label="Satellite ou TNT">
+        <button className={volet === 'satellite' ? 'actif' : undefined} onClick={() => setVolet('satellite')}>
+          Satellite
+        </button>
+        <button className={volet === 'tnt' ? 'actif' : undefined} onClick={() => setVolet('tnt')}>
+          TNT
+        </button>
       </div>
       <p className="muet">
-        Objectif d’un point de vente = sa part dans le réalisé de {reference} × l’objectif global de {nomMois(mois)}.
-        Recrutements et réabonnements sont répartis séparément, satellite et TNT ensemble.
+        Objectif d’un point de vente = son réalisé de {reference} ÷ l’objectif global de {reference} × l’objectif
+        global de {nomMois(mois)}. C’est la règle du classeur « calcul objectif » : satellite et TNT sont calculés à
+        part, recrutements et réabonnements aussi.
       </p>
       <dl className="chiffres">
-        <div>
-          <dt>Recrutements réalisés en {reference}</dt>
-          <dd>{formatNombre.format(donnees.total_reference_recrut)}</dd>
-          <small className="muet">tout le réseau</small>
-        </div>
-        <div>
-          <dt>Objectif recrutements de {nomMois(mois)}</dt>
-          <dd>{donnees.objectif_recrut == null ? '—' : formatNombre.format(donnees.objectif_recrut)}</dd>
-          <small className="muet">satellite + TNT</small>
-        </div>
-        <div>
-          <dt>Réabonnements réalisés en {reference}</dt>
-          <dd>{formatNombre.format(donnees.total_reference_reabo)}</dd>
-          <small className="muet">tout le réseau</small>
-        </div>
-        <div>
-          <dt>Objectif réabonnements de {nomMois(mois)}</dt>
-          <dd>{donnees.objectif_reabo == null ? '—' : formatNombre.format(donnees.objectif_reabo)}</dd>
-          <small className="muet">satellite + TNT</small>
-        </div>
+        {(['recrut', 'reabo'] as const).map((sorte) => {
+          const libelle = sorte === 'recrut' ? 'Recrutements' : 'Réabonnements'
+          const objectif = v[`objectif_${sorte}`]
+          const diviseur = v[`diviseur_${sorte}`]
+          const total = v[`total_reference_${sorte}`]
+          return (
+            <div key={sorte}>
+              <dt>
+                {libelle} {nomVolet}
+              </dt>
+              <dd>{objectif == null ? '—' : formatNombre.format(objectif)}</dd>
+              <small className="muet">
+                objectif de {nomMois(mois)}
+                <br />
+                {reference} : {formatNombre.format(total)} réalisés
+                {v[`diviseur_${sorte}_est_objectif`] && diviseur != null ? ` sur un objectif de ${formatNombre.format(diviseur)}` : ''}
+              </small>
+            </div>
+          )
+        })}
       </dl>
+      {!sansObjectif && (!v.diviseur_recrut_est_objectif || !v.diviseur_reabo_est_objectif) && (
+        <p className="alerte ambre" role="status">
+          <strong>L’objectif {nomVolet} de {reference} n’est pas saisi{v.diviseur_recrut_est_objectif || v.diviseur_reabo_est_objectif ? ' en entier' : ''}.</strong>{' '}
+          À défaut, le réalisé de chaque point de vente est divisé par le réalisé de tout le réseau. Pour appliquer la
+          règle du classeur, {saisit ? `saisissez les objectifs de ${reference}` : `le responsable commercial doit saisir les objectifs de ${reference}`}{' '}
+          (revenez au mois précédent avec la flèche, puis « Définir les objectifs »).
+        </p>
+      )}
       {donnees.reference_jours_importes === 0 ? (
         <p className="alerte" role="alert">
           Aucun rapport de {reference} n’est importé : les objectifs par point de vente ne peuvent pas être calculés.
-          Importez les rapports de {reference} (journaliers, hebdomadaires ou le rapport du mois) dans « Rapports
-          Canal+ ».
+          Importez les rapports de {reference} (journaliers, hebdomadaires ou le rapport du mois).{' '}
+          {importe && <Lien to="/rapports">Importer les rapports</Lien>}
         </p>
       ) : (
         incomplet && (
           <p className="alerte ambre" role="status">
-            Le mois de {reference} n’est couvert que {donnees.reference_jours_importes} jour(s) sur{' '}
-            {donnees.reference_jours} par les rapports importés : la répartition entre points de vente est calculée sur une base incomplète. Importez
-            les rapports manquants pour qu’elle soit juste.
+            <strong>
+              Le mois de {reference} n’est couvert que {donnees.reference_jours_importes} jour(s) sur {donnees.reference_jours}.
+            </strong>{' '}
+            La répartition entre points de vente est calculée sur cette base incomplète : importez les rapports
+            manquants pour qu’elle soit juste. {importe && <Lien to="/rapports">Importer les rapports</Lien>}
           </p>
         )
       )}
@@ -355,6 +545,7 @@ function ObjectifsParPdv({ donnees, mois, saisit }: { donnees: ObjectifsPdv; moi
             : `Les objectifs de ${nomMois(mois)} n’ont pas encore été renseignés par le responsable commercial : seuls le réalisé du mois passé et celui du mois sont affichés.`}
         </p>
       )}
+
       <div className="filtres">
         <input
           type="search"
@@ -363,25 +554,63 @@ function ObjectifsParPdv({ donnees, mois, saisit }: { donnees: ObjectifsPdv; moi
           value={recherche}
           onChange={(e) => setRecherche(e.target.value)}
         />
+        {!sansObjectif && (
+          <>
+            <div className="segments" role="group" aria-label="Avancement">
+              <button className={filtre === 'tous' ? 'actif' : undefined} onClick={() => setFiltre('tous')}>
+                Tous ({donnees.points_de_vente.length})
+              </button>
+              <button className={filtre === 'avance' ? 'actif' : undefined} onClick={() => setFiltre('avance')}>
+                Dans le rythme ({nbAvance})
+              </button>
+              <button className={filtre === 'retard' ? 'actif' : undefined} onClick={() => setFiltre('retard')}>
+                En retard ({avecObjectif.length - nbAvance})
+              </button>
+              {nbSans > 0 && (
+                <button className={filtre === 'sans' ? 'actif' : undefined} onClick={() => setFiltre('sans')}>
+                  Sans objectif ({nbSans})
+                </button>
+              )}
+            </div>
+            <select aria-label="Trier" value={tri} onChange={(e) => setTri(e.target.value as Tri)}>
+              <option value="objectif">Trier : plus gros objectif</option>
+              <option value="reabo-haut">Réabonnements : meilleur %</option>
+              <option value="reabo-bas">Réabonnements : plus faible %</option>
+              <option value="recrut-haut">Recrutements : meilleur %</option>
+              <option value="recrut-bas">Recrutements : plus faible %</option>
+            </select>
+          </>
+        )}
       </div>
+      {!sansObjectif && (
+        <p className="muet petit-texte">
+          « Dans le rythme » : le point de vente a déjà fait au moins {Math.round(100 * rythme)}&nbsp;% de son objectif de
+          réabonnement {nomVolet}, soit la part du mois couverte par les {props.joursCouverts} jour(s) importé(s). Le trait
+          vertical sur chaque barre marque ce repère.
+        </p>
+      )}
       {lignes.length === 0 ? (
         <p className="vide">Aucun point de vente ne correspond.</p>
       ) : (
         <Pagine lignes={lignes}>
           {(lignesPage) => (
             <div className="tableau-defilant">
-              <table className="tableau">
+              <table className="tableau tableau-objectifs">
                 <thead>
+                  <tr className="groupes">
+                    <th rowSpan={2}>Point de vente</th>
+                    <th colSpan={4}>Recrutements</th>
+                    <th colSpan={4}>Réabonnements</th>
+                  </tr>
                   <tr>
-                    <th>Point de vente</th>
-                    <th className="nombre">Recrut. {reference}</th>
-                    <th className="nombre">Objectif recrut.</th>
+                    <th className="nombre debut-groupe">{reference}</th>
+                    <th className="nombre">Objectif</th>
                     <th className="nombre">Réalisé</th>
-                    <th className="nombre">%</th>
-                    <th className="nombre">Réabo. {reference}</th>
-                    <th className="nombre">Objectif réabo.</th>
+                    <th>Avancement</th>
+                    <th className="nombre debut-groupe">{reference}</th>
+                    <th className="nombre">Objectif</th>
                     <th className="nombre">Réalisé</th>
-                    <th className="nombre">%</th>
+                    <th>Avancement</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -395,33 +624,56 @@ function ObjectifsParPdv({ donnees, mois, saisit }: { donnees: ObjectifsPdv; moi
                           {p.pdv_id ? '' : ' · absent de la liste'}
                         </div>
                       </td>
-                      <td data-libelle={`Recrutements ${reference}`} className="nombre">
-                        {formatNombre.format(p.reference_recrut)}
+                      <td data-libelle={`Recrutements ${reference}`} className="nombre debut-groupe">
+                        {formatNombre.format(p[volet].reference_recrut)}
                       </td>
                       <td data-libelle="Objectif recrutements" className="nombre">
-                        <strong>{valeur(p.objectif_recrut) || '—'}</strong>
+                        <strong>{valeur(p[volet].objectif_recrut) || '—'}</strong>
                       </td>
                       <td data-libelle="Recrutements réalisés" className="nombre">
-                        {formatNombre.format(p.realise_recrut)}
+                        {formatNombre.format(p[volet].realise_recrut)}
                       </td>
-                      <td data-libelle="% recrutements" className="nombre">
-                        {pct(p.realise_recrut, p.objectif_recrut)}
+                      <td data-libelle="Avancement recrutements">
+                        <Avancement realise={p[volet].realise_recrut} objectif={p[volet].objectif_recrut} rythme={rythme} />
                       </td>
-                      <td data-libelle={`Réabonnements ${reference}`} className="nombre">
-                        {formatNombre.format(p.reference_reabo)}
+                      <td data-libelle={`Réabonnements ${reference}`} className="nombre debut-groupe">
+                        {formatNombre.format(p[volet].reference_reabo)}
                       </td>
                       <td data-libelle="Objectif réabonnements" className="nombre">
-                        <strong>{valeur(p.objectif_reabo) || '—'}</strong>
+                        <strong>{valeur(p[volet].objectif_reabo) || '—'}</strong>
                       </td>
                       <td data-libelle="Réabonnements réalisés" className="nombre">
-                        {formatNombre.format(p.realise_reabo)}
+                        {formatNombre.format(p[volet].realise_reabo)}
                       </td>
-                      <td data-libelle="% réabonnements" className="nombre">
-                        {pct(p.realise_reabo, p.objectif_reabo)}
+                      <td data-libelle="Avancement réabonnements">
+                        <Avancement realise={p[volet].realise_reabo} objectif={p[volet].objectif_reabo} rythme={rythme} />
                       </td>
                     </tr>
                   ))}
                 </tbody>
+                <tfoot>
+                  <tr className="ligne-realise">
+                    <td>
+                      <strong>Total des {lignes.length} point(s) de vente</strong>
+                    </td>
+                    <td className="nombre debut-groupe">{formatNombre.format(somme('reference_recrut'))}</td>
+                    <td className="nombre">
+                      <strong>{sansObjectif ? '—' : formatNombre.format(somme('objectif_recrut'))}</strong>
+                    </td>
+                    <td className="nombre">{formatNombre.format(somme('realise_recrut'))}</td>
+                    <td>
+                      <Avancement realise={somme('realise_recrut')} objectif={somme('objectif_recrut') || null} rythme={rythme} />
+                    </td>
+                    <td className="nombre debut-groupe">{formatNombre.format(somme('reference_reabo'))}</td>
+                    <td className="nombre">
+                      <strong>{sansObjectif ? '—' : formatNombre.format(somme('objectif_reabo'))}</strong>
+                    </td>
+                    <td className="nombre">{formatNombre.format(somme('realise_reabo'))}</td>
+                    <td>
+                      <Avancement realise={somme('realise_reabo')} objectif={somme('objectif_reabo') || null} rythme={rythme} />
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           )}

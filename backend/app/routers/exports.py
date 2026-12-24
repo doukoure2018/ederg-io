@@ -202,11 +202,16 @@ def objectifs_pdv(mois: str, db: Db, _: Lecteur) -> Response:
     return _classeur(
         f"objectifs_pdv_{mois}",
         "Objectifs par point de vente",
-        ["N° point de vente", "Point de vente", "Localité", "Recrutements mois passé", "Objectif recrutements",
-         "Recrutements réalisés", "Réabonnements mois passé", "Objectif réabonnements", "Réabonnements réalisés"],
+        ["N° point de vente", "Point de vente", "Localité",
+         "Recrut. sat mois passé", "Objectif recrut. sat", "Recrut. sat réalisés",
+         "Réabo. sat mois passé", "Objectif réabo. sat", "Réabo. sat réalisés",
+         "Recrut. TNT mois passé", "Objectif recrut. TNT", "Recrut. TNT réalisés",
+         "Réabo. TNT mois passé", "Objectif réabo. TNT", "Réabo. TNT réalisés"],
         [
-            [l.numdist, l.nom, l.localite, l.reference_recrut, l.objectif_recrut, l.realise_recrut,
-             l.reference_reabo, l.objectif_reabo, l.realise_reabo]
+            [l.numdist, l.nom, l.localite,
+             *(valeur for v in (l.satellite, l.tnt) for valeur in (
+                 v.reference_recrut, v.objectif_recrut, v.realise_recrut,
+                 v.reference_reabo, v.objectif_reabo, v.realise_reabo))]
             for l in o.points_de_vente
         ],
     )

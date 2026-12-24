@@ -554,11 +554,8 @@ export interface SuiviMensuel {
   points_de_vente_vad: string[]
 }
 
-export interface ObjectifPdv {
-  numdist: string
-  nom: string | null
-  pdv_id: number | null
-  localite: string | null
+/** Un point de vente, côté satellite ou côté TNT. */
+export interface VoletPdv {
   reference_recrut: number
   reference_reabo: number
   objectif_recrut: number | null
@@ -567,15 +564,35 @@ export interface ObjectifPdv {
   realise_reabo: number
 }
 
-/** Objectifs du mois par point de vente : part du réalisé du mois précédent × objectif global. */
+export interface ObjectifPdv {
+  numdist: string
+  nom: string | null
+  pdv_id: number | null
+  localite: string | null
+  satellite: VoletPdv
+  tnt: VoletPdv
+}
+
+export interface VoletReseau {
+  objectif_recrut: number | null
+  objectif_reabo: number | null
+  /** Ce par quoi le réalisé de chaque point de vente est divisé. */
+  diviseur_recrut: number | null
+  diviseur_reabo: number | null
+  /** Vrai : le diviseur est l'objectif du mois précédent (règle du classeur). Faux : le réalisé du réseau. */
+  diviseur_recrut_est_objectif: boolean
+  diviseur_reabo_est_objectif: boolean
+  total_reference_recrut: number
+  total_reference_reabo: number
+}
+
+/** Objectifs du mois par point de vente : réalisé du mois précédent ÷ objectif du mois précédent × objectif du mois. */
 export interface ObjectifsPdv {
   mois: string
   mois_reference: string
   reference_jours_importes: number
   reference_jours: number
-  objectif_recrut: number | null
-  objectif_reabo: number | null
-  total_reference_recrut: number
-  total_reference_reabo: number
+  satellite: VoletReseau
+  tnt: VoletReseau
   points_de_vente: ObjectifPdv[]
 }

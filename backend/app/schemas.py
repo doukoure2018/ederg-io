@@ -671,19 +671,43 @@ class RapportMensuel(BaseModel):
     points_de_vente_vad: list[str]
 
 
+class VoletPdv(BaseModel):
+    """Un point de vente, côté satellite ou côté TNT."""
+
+    # Réalisé du mois précédent : la base du calcul.
+    reference_recrut: int
+    reference_reabo: int
+    # Objectif du mois = réalisé du mois précédent ÷ diviseur × objectif global du mois.
+    objectif_recrut: int | None
+    objectif_reabo: int | None
+    realise_recrut: int
+    realise_reabo: int
+
+
 class ObjectifPdv(BaseModel):
     numdist: str
     nom: str | None
     pdv_id: int | None
     localite: str | None
-    # Réalisé du mois précédent, satellite et TNT ensemble : la base du calcul.
-    reference_recrut: int
-    reference_reabo: int
-    # Objectif du mois = part du point de vente dans le réalisé du mois précédent × objectif global.
+    satellite: VoletPdv
+    tnt: VoletPdv
+
+
+class VoletReseau(BaseModel):
+    """Les chiffres globaux d'un volet (satellite ou TNT)."""
+
+    # Objectifs globaux du mois ; None tant que le responsable commercial ne les a pas saisis.
     objectif_recrut: int | None
     objectif_reabo: int | None
-    realise_recrut: int
-    realise_reabo: int
+    # Ce par quoi le réalisé de chaque point de vente est divisé : l'objectif global du mois précédent,
+    # comme dans le classeur ; à défaut d'objectif saisi pour ce mois-là, le réalisé de tout le réseau.
+    diviseur_recrut: int | None
+    diviseur_reabo: int | None
+    diviseur_recrut_est_objectif: bool
+    diviseur_reabo_est_objectif: bool
+    # Réalisé de tout le réseau le mois précédent, points de vente hors liste compris.
+    total_reference_recrut: int
+    total_reference_reabo: int
 
 
 class ObjectifsPdv(BaseModel):
@@ -692,10 +716,6 @@ class ObjectifsPdv(BaseModel):
     # Couverture du mois de référence par les rapports importés : incomplet, le calcul est faussé.
     reference_jours_importes: int
     reference_jours: int
-    # Objectifs globaux du mois (satellite + TNT) ; None tant que le responsable commercial ne les a pas saisis.
-    objectif_recrut: int | None
-    objectif_reabo: int | None
-    # Réalisé de tout le réseau le mois précédent, points de vente hors liste compris.
-    total_reference_recrut: int
-    total_reference_reabo: int
+    satellite: VoletReseau
+    tnt: VoletReseau
     points_de_vente: list[ObjectifPdv]

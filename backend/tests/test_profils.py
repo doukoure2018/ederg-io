@@ -130,34 +130,49 @@ def test_objectifs_par_point_de_vente(client, logistique):
     com = commercial(client)
     pdvs(client, logistique)
     client.post("/api/points-de-vente", headers=logistique, json={"numero": "300", "nom": "PDV SANS ACTIVITE"})
-    importer(client, com, semaine())
+    tnt = ligne("200", "PDV DEUX", "8001", "REAAP", "TNTDD", "EASYTV", "61310000000002", jour=j(2))
+    contenu = semaine().decode("utf-8-sig") + "\r\n".join([f"Groupe 7 - RECEPTION PAR TNT{VIDE}", VIDE, ENTETE, tnt]) + "\r\n"
+    importer(client, com, contenu.encode("utf-8-sig"))
     url = f"/api/suivi-mensuel/{MOIS}/points-de-vente"
 
     # Tant que le commercial n'a rien saisi : la base est là, pas les objectifs.
     avant = client.get(url, headers=logistique).json()
-    assert (avant["objectif_recrut"], avant["objectif_reabo"]) == (None, None)
+    sat = avant["satellite"]
+    assert (sat["objectif_recrut"], sat["objectif_reabo"]) == (None, None)
     assert (avant["mois_reference"], avant["reference_jours_importes"], avant["reference_jours"]) == (
         LUNDI.isoformat(), 7, FIN_REFERENCE.day,
     )
-    assert (avant["total_reference_recrut"], avant["total_reference_reabo"]) == (4, 5)
-    assert all(p["objectif_recrut"] is None for p in avant["points_de_vente"])
+    assert (sat["total_reference_recrut"], sat["total_reference_reabo"], avant["tnt"]["total_reference_reabo"]) == (4, 5, 1)
+    assert all(p["satellite"]["objectif_recrut"] is None for p in avant["points_de_vente"])
 
-    client.put(f"/api/suivi-mensuel/{MOIS}/objectifs", headers=com, json={"recrut_sat": 30, "recrut_tnt": 10, "reabo_sat": 100})
+    # Objectif du mois saisi, pas celui du mois passé : on divise par le réalisé du réseau (4 et 5).
+    client.put(f"/api/suivi-mensuel/{MOIS}/objectifs", headers=com, json={"recrut_sat": 40, "reabo_sat": 100, "reabo_tnt": 7})
     apres = client.get(url, headers=logistique).json()
-    assert (apres["objectif_recrut"], apres["objectif_reabo"]) == (40, 100)
+    assert (apres["satellite"]["diviseur_reabo"], apres["satellite"]["diviseur_reabo_est_objectif"]) == (5, False)
     par = {p["numdist"]: p for p in apres["points_de_vente"]}
-    # Part du réalisé du mois passé × objectif global : 3/4 de 40, 1/5 de 100…
-    assert (par["100"]["reference_recrut"], par["100"]["objectif_recrut"], par["100"]["objectif_reabo"]) == (3, 30, 20)
-    assert (par["200"]["objectif_recrut"], par["200"]["objectif_reabo"]) == (10, 60)
-    assert (par["300"]["objectif_recrut"], par["300"]["objectif_reabo"], par["300"]["pdv_id"] is not None) == (0, 0, True)
-    # Un point de vente hors liste compte dans le total du réseau, comme dans le classeur.
-    assert (par["999"]["objectif_reabo"], par["999"]["pdv_id"]) == (20, None)
+    assert (par["100"]["satellite"]["reference_recrut"], par["100"]["satellite"]["objectif_recrut"], par["100"]["satellite"]["objectif_reabo"]) == (3, 30, 20)
+    assert (par["200"]["satellite"]["objectif_recrut"], par["200"]["satellite"]["objectif_reabo"]) == (10, 60)
+    # Le TNT est réparti à part, sur son propre objectif.
+    assert (par["200"]["tnt"]["reference_reabo"], par["200"]["tnt"]["objectif_reabo"], par["100"]["tnt"]["objectif_reabo"]) == (1, 7, 0)
+    assert (par["300"]["satellite"]["objectif_reabo"], par["300"]["pdv_id"] is not None) == (0, True)
+    assert (par["999"]["satellite"]["objectif_reabo"], par["999"]["pdv_id"]) == (20, None)
+
+    # Règle du classeur : dès que l'objectif du mois passé est saisi, c'est lui le diviseur.
+    # 3 recrutements ÷ 8 × 40 = 15 ; 1 réabonnement ÷ 10 × 100 = 10. La somme ne fait plus l'objectif global.
+    client.put(f"/api/suivi-mensuel/{MOIS_REFERENCE}/objectifs", headers=com, json={"recrut_sat": 8, "reabo_sat": 10})
+    classeur = client.get(url, headers=logistique).json()
+    assert (classeur["satellite"]["diviseur_recrut"], classeur["satellite"]["diviseur_reabo_est_objectif"]) == (8, True)
+    par = {p["numdist"]: p for p in classeur["points_de_vente"]}
+    assert (par["100"]["satellite"]["objectif_recrut"], par["100"]["satellite"]["objectif_reabo"]) == (15, 10)
+    assert (par["200"]["satellite"]["objectif_recrut"], par["200"]["satellite"]["objectif_reabo"]) == (5, 30)
+    assert classeur["tnt"]["diviseur_reabo_est_objectif"] is False and par["200"]["tnt"]["objectif_reabo"] == 7
 
     r = client.get("/api/exports/objectifs-pdv", headers=com, params={"mois": MOIS})
     assert r.status_code == 200
     lignes = [list(l) for l in load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True)]
-    assert lignes[0][3:5] == ["Recrutements mois passé", "Objectif recrutements"]
-    assert next(l for l in lignes if l[0] == "100")[3:5] == [3, 30]
+    assert lignes[0][3:5] == ["Recrut. sat mois passé", "Objectif recrut. sat"]
+    assert next(l for l in lignes if l[0] == "100")[3:5] == [3, 15]
+    assert next(l for l in lignes if l[0] == "200")[12:14] == [1, 7]
 
 
 def test_rapport_d_historique_sans_effet_sur_le_stock(client, logistique):
