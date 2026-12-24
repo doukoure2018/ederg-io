@@ -53,9 +53,14 @@ def lire_seuils(db: Session) -> Seuils:
 _TNT = func.upper(func.coalesce(RapportLigne.groupe, "")).like("%TNT%")
 
 
+# Un recrutement = un abonné un jour donné (Canal+ écrit trois lignes à quelques secondes d'écart). Le même
+# abonné recruté deux jours différents du mois compte deux fois, comme dans le classeur « calcul objectif ».
+RECRUE = func.concat(RapportLigne.numabo, "|", func.coalesce(func.cast(func.date(RapportLigne.date_mouvement), String), ""))
+
+
 def _abonnes(mouvements: tuple[str, ...], tnt: bool):
-    """Nombre d'abonnés distincts pour ces codes mouvement, côté satellite ou côté TNT."""
-    return func.count(distinct(case((RapportLigne.cmouvmt.in_(mouvements) & (_TNT if tnt else ~_TNT), RapportLigne.numabo))))
+    """Nombre de recrutements (abonné et jour) pour ces codes mouvement, côté satellite ou côté TNT."""
+    return func.count(distinct(case((RapportLigne.cmouvmt.in_(mouvements) & (_TNT if tnt else ~_TNT), RECRUE))))
 
 
 # Une opération de réabonnement = un abonné à un instant donné. Canal+ écrit plusieurs lignes pour la même

@@ -558,7 +558,15 @@ export interface SuiviMensuel {
 }
 
 /** Un point de vente, côté satellite ou côté TNT. */
+export type CodeSignal = 'TROP_BAS' | 'SANS_OBJECTIF' | 'TROP_HAUT' | 'REFERENCE_INHABITUELLE'
+
 export interface VoletPdv {
+  /** Ce que donne la règle ; objectif_* est ce qui est retenu (l'ajustement s'il y en a un). */
+  calcule_recrut: number | null
+  calcule_reabo: number | null
+  ajuste_recrut: boolean
+  ajuste_reabo: boolean
+  signaux: { code: CodeSignal; mesure: 'recrut' | 'reabo' }[]
   reference_recrut: number
   reference_reabo: number
   objectif_recrut: number | null
@@ -574,6 +582,7 @@ export interface ObjectifPdv {
   localite: string | null
   satellite: VoletPdv
   tnt: VoletPdv
+  ajustement: { motif: string; par: string | null; le: string } | null
 }
 
 export interface VoletReseau {
@@ -597,5 +606,6 @@ export interface ObjectifsPdv {
   reference_jours: number
   satellite: VoletReseau
   tnt: VoletReseau
+  mois_de_comparaison: string[]
   points_de_vente: ObjectifPdv[]
 }

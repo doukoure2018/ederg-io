@@ -203,19 +203,28 @@ def objectifs_pdv(mois: str, db: Db, _: Lecteur) -> Response:
         f"objectifs_pdv_{mois}",
         "Objectifs par point de vente",
         ["N° point de vente", "Point de vente", "Localité",
-         "Recrut. sat mois passé", "Objectif recrut. sat", "Recrut. sat réalisés",
-         "Réabo. sat mois passé", "Objectif réabo. sat", "Réabo. sat réalisés",
-         "Recrut. TNT mois passé", "Objectif recrut. TNT", "Recrut. TNT réalisés",
-         "Réabo. TNT mois passé", "Objectif réabo. TNT", "Réabo. TNT réalisés"],
+         *(f"{mesure} {volet} {colonne}" for volet in ("sat", "TNT") for mesure in ("Recrut.", "Réabo.")
+           for colonne in ("mois passé", "objectif calculé", "objectif retenu", "réalisé")),
+         "Motif de l'ajustement", "Ajusté par", "À revoir"],
         [
             [l.numdist, l.nom, l.localite,
              *(valeur for v in (l.satellite, l.tnt) for valeur in (
-                 v.reference_recrut, v.objectif_recrut, v.realise_recrut,
-                 v.reference_reabo, v.objectif_reabo, v.realise_reabo))]
+                 v.reference_recrut, v.calcule_recrut, v.objectif_recrut, v.realise_recrut,
+                 v.reference_reabo, v.calcule_reabo, v.objectif_reabo, v.realise_reabo)),
+             l.ajustement.motif if l.ajustement else None,
+             l.ajustement.par if l.ajustement else None,
+             ", ".join(sorted({LIBELLE_SIGNAL[s.code] for v in (l.satellite, l.tnt) for s in v.signaux})) or None]
             for l in o.points_de_vente
         ],
     )
 
+
+LIBELLE_SIGNAL = {
+    "TROP_BAS": "Objectif trop bas",
+    "SANS_OBJECTIF": "Sans objectif mais actif",
+    "TROP_HAUT": "Objectif trop haut",
+    "REFERENCE_INHABITUELLE": "Mois de référence inhabituel",
+}
 
 ENTETES_MENSUEL = ["ech dec", "recrut sat", "reabo sat", "recrut tnt", "reabo tnt", "recrut vad", "recrut vad tnt", "reabo vad"]
 

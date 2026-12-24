@@ -421,7 +421,7 @@ def _operations(lignes) -> dict[str, dict[str, int]]:
     """
     vus: dict[str, dict[str, set]] = {}
     for tnt, code, numabo, quand in lignes:
-        cle = numabo if code == "CREAT" else (numabo, quand)
+        cle = (numabo, quand.date() if quand else None) if code == "CREAT" else (numabo, quand)
         vus.setdefault(code, {"satellite": set(), "tnt": set()})["tnt" if tnt else "satellite"].add(cle)
     return {code: {nom: len(cles) for nom, cles in par.items()} for code, par in sorted(vus.items())}
 
@@ -448,7 +448,7 @@ def _part_vad(db: Session, lignes) -> dict[str, int]:
         if numdist not in numeros:
             continue
         if code == "CREAT":
-            (tnt_ if tnt else sat).add(numabo)
+            (tnt_ if tnt else sat).add((numabo, quand.date() if quand else None))
         elif code in ("REAAP", "REAAV"):
             reabo.add((numabo, quand))
     return {"recrut_sat": len(sat), "recrut_tnt": len(tnt_), "reabo": len(reabo)}

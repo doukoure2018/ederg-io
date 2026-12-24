@@ -674,8 +674,38 @@ class RapportMensuel(BaseModel):
     points_de_vente_vad: list[str]
 
 
+class Signalement(BaseModel):
+    """Un objectif à revoir. Codes : TROP_BAS, SANS_OBJECTIF, TROP_HAUT, REFERENCE_INHABITUELLE."""
+
+    code: str
+    mesure: str  # recrut ou reabo
+
+
+class AjustementPdv(BaseModel):
+    motif: str
+    par: str | None
+    le: datetime
+
+
+class AjustementObjectif(BaseModel):
+    """Saisie du responsable commercial. Une valeur vide garde l'objectif calculé."""
+
+    recrut_sat: int | None = Field(default=None, ge=0, le=10_000_000)
+    reabo_sat: int | None = Field(default=None, ge=0, le=10_000_000)
+    recrut_tnt: int | None = Field(default=None, ge=0, le=10_000_000)
+    reabo_tnt: int | None = Field(default=None, ge=0, le=10_000_000)
+    motif: str = Field(min_length=3, max_length=300)
+
+
 class VoletPdv(BaseModel):
     """Un point de vente, côté satellite ou côté TNT."""
+
+    # Ce que donne la règle ; objectif_* est ce qui est retenu (l'ajustement s'il y en a un).
+    calcule_recrut: int | None = None
+    calcule_reabo: int | None = None
+    ajuste_recrut: bool = False
+    ajuste_reabo: bool = False
+    signaux: list[Signalement] = []
 
     # Réalisé du mois précédent : la base du calcul.
     reference_recrut: int
@@ -694,6 +724,7 @@ class ObjectifPdv(BaseModel):
     localite: str | None
     satellite: VoletPdv
     tnt: VoletPdv
+    ajustement: AjustementPdv | None = None
 
 
 class VoletReseau(BaseModel):
@@ -721,4 +752,6 @@ class ObjectifsPdv(BaseModel):
     reference_jours: int
     satellite: VoletReseau
     tnt: VoletReseau
+    # Mois d'avant le mois de référence, assez couverts pour juger si la référence est inhabituelle.
+    mois_de_comparaison: list[date] = []
     points_de_vente: list[ObjectifPdv]

@@ -193,9 +193,56 @@ def test_objectifs_par_point_de_vente(client, logistique):
     r = client.get("/api/exports/objectifs-pdv", headers=com, params={"mois": MOIS})
     assert r.status_code == 200
     lignes = [list(l) for l in load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True)]
-    assert lignes[0][3:5] == ["Recrut. sat mois passé", "Objectif recrut. sat"]
-    assert next(l for l in lignes if l[0] == "100")[3:5] == [3, 15]
-    assert next(l for l in lignes if l[0] == "200")[12:14] == [1, 7]
+    assert lignes[0][3:6] == ["Recrut. sat mois passé", "Recrut. sat objectif calculé", "Recrut. sat objectif retenu"]
+    assert next(l for l in lignes if l[0] == "100")[3:6] == [3, 15, 15]
+    assert next(l for l in lignes if l[0] == "200")[15:18] == [1, 7, 7]
+
+
+def test_objectif_ajuste_et_signalements(client, logistique):
+    com = commercial(client)
+    pdvs(client, logistique)
+    importer(client, com, semaine())
+    client.put(f"/api/suivi-mensuel/{MOIS}/objectifs", headers=com, json={"recrut_sat": 40, "reabo_sat": 100})
+    url = f"/api/suivi-mensuel/{MOIS}/points-de-vente"
+    ajuster = f"{url}/100/objectif"
+
+    # Seul le commercial ajuste ; un motif est demandé, et au moins une valeur.
+    assert client.put(ajuster, headers=logistique, json={"recrut_sat": 50, "motif": "mois creux"}).status_code == 403
+    assert client.put(ajuster, headers=com, json={"recrut_sat": 50}).status_code == 422
+    assert client.put(ajuster, headers=com, json={"motif": "mois creux"}).json()["detail"]["code"] == "AJUSTEMENT_VIDE"
+    assert client.put(f"{url}/INCONNU/objectif", headers=com, json={"recrut_sat": 5, "motif": "essai"}).status_code == 404
+
+    r = client.put(ajuster, headers=com, json={"recrut_sat": 50, "motif": "mois creux"})
+    assert r.status_code == 200
+    sat = next(p for p in r.json()["points_de_vente"] if p["numdist"] == "100")
+    assert (sat["satellite"]["calcule_recrut"], sat["satellite"]["objectif_recrut"], sat["satellite"]["ajuste_recrut"]) == (30, 50, True)
+    # Les réabonnements, laissés vides, gardent l'objectif calculé.
+    assert (sat["satellite"]["objectif_reabo"], sat["satellite"]["ajuste_reabo"], sat["ajustement"]["motif"]) == (20, False, "mois creux")
+
+    # Revenir au calcul.
+    assert client.delete(ajuster, headers=logistique).status_code == 403
+    apres = next(p for p in client.delete(ajuster, headers=com).json()["points_de_vente"] if p["numdist"] == "100")
+    assert (apres["satellite"]["objectif_recrut"], apres["ajustement"]) == (30, None)
+
+
+def test_signalements():
+    from app.routers.mensuel import _signaux
+
+    codes = lambda *a: [s.code for s in _signaux(*a)]  # noqa: E731
+    # mesure, objectif, réalisé, avancement du réseau, référence, habituel, ajusté
+    assert codes("recrut", 2, 60, 0.5, 1, None, False) == ["TROP_BAS"]
+    assert codes("recrut", 10, 12, 0.5, 5, None, False) == []
+    assert codes("reabo", 0, 21, 0.7, 0, None, False) == ["SANS_OBJECTIF"]
+    assert codes("reabo", 0, 4, 0.7, 0, None, False) == []
+    assert codes("reabo", 143, 18, 0.7, 127, None, False) == ["TROP_HAUT"]
+    assert codes("reabo", 143, 60, 0.7, 127, None, False) == []
+    # Trop tôt dans le mois pour juger un retard ; pas d'objectif, pas de signal.
+    assert codes("reabo", 143, 0, 0.1, 127, None, False) == []
+    assert codes("recrut", None, 60, 0.0, 1, None, False) == []
+    # Mois de référence trois fois sous l'habitude ; plus signalé une fois l'objectif ajusté.
+    assert codes("recrut", 2, 0, 0.0, 1, 20.0, False) == ["REFERENCE_INHABITUELLE"]
+    assert codes("recrut", 30, 0, 0.0, 1, 20.0, True) == []
+    assert codes("recrut", 2, 0, 0.0, 1, 2.0, False) == []
 
 
 def test_rapport_d_historique_sans_effet_sur_le_stock(client, logistique):
@@ -277,3 +324,16 @@ def test_suivi_entrepot_limite_a_son_entrepot(client, logistique):
     assert len(client.get("/api/commandes", headers=magasin, params={"ouvertes": "false"}).json()) == 2
     client.patch(f"/api/utilisateurs/{compte}", headers=admin, json={"entrepot_id": depots[1]})
     assert client.patch(f"/api/utilisateurs/{compte}", headers=admin, json={"role": "LOGISTIQUE"}).json()["entrepot_id"] is None
+
+
+def test_meme_abonne_recrute_deux_jours_compte_deux_fois(client, logistique):
+    """Comme dans le classeur « calcul objectif » : un recrutement = un abonné un jour donné."""
+    pdvs(client, logistique)
+    deux = hebdomadaire(
+        [*recrue("100", "PDV CENT", "9500", "24410000000201", jour=j(2)), *recrue("100", "PDV CENT", "9500", "24410000000202", jour=j(5))]
+    )
+    apercu = importer(client, logistique, deux)
+    assert apercu["recrutements"] == 2
+    par = {p["numdist"]: p for p in client.get(f"/api/suivi-mensuel/{MOIS}/points-de-vente", headers=logistique).json()["points_de_vente"]}
+    assert par["100"]["satellite"]["reference_recrut"] == 2
+    assert client.get(f"/api/suivi-mensuel/{MOIS_REFERENCE}", headers=logistique).json()["realise"]["recrut_sat"] == 2

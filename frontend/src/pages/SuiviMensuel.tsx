@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import Lien from '../components/Lien'
-import { api, COLONNES_MENSUEL, SANS_OBJECTIF, droits, formatDate, formatNombre, messageErreur, type ChiffresMensuels, type CleMensuel, type ObjectifsPdv, type SuiviMensuel as Suivi } from '../api'
+import { api, COLONNES_MENSUEL, SANS_OBJECTIF, droits, formatDate, formatNombre, messageErreur, type ChiffresMensuels, type CleMensuel, type CodeSignal, type ObjectifPdv, type ObjectifsPdv, type SuiviMensuel as Suivi } from '../api'
 import { useAuth } from '../auth'
 import Pagine from '../components/Pagination'
 import BoutonExport from '../components/BoutonExport'
@@ -278,6 +278,9 @@ export default function SuiviMensuel() {
               </button>
               <button role="tab" aria-selected={onglet === 'pdv'} className={onglet === 'pdv' ? 'actif' : undefined} onClick={() => setOnglet('pdv')}>
                 Par point de vente{parPdv ? ` (${parPdv.points_de_vente.length})` : ''}
+                {parPdv && parPdv.points_de_vente.some((p) => p.satellite.signaux.length > 0) && (
+                  <span className="pastille ambre">{parPdv.points_de_vente.filter((p) => p.satellite.signaux.length > 0).length} à revoir</span>
+                )}
               </button>
             </div>
             <p className="muet petit-texte">
@@ -385,7 +388,7 @@ export default function SuiviMensuel() {
           )}
 
           {onglet === 'pdv' && parPdv && (
-            <ObjectifsParPdv donnees={parPdv} mois={mois} saisit={saisit} importe={importe} rythme={joursDuMois > 0 ? nbCouverts / joursDuMois : 0} joursCouverts={nbCouverts} />
+            <ObjectifsParPdv donnees={parPdv} mois={mois} saisit={saisit} importe={importe} rythme={joursDuMois > 0 ? nbCouverts / joursDuMois : 0} joursCouverts={nbCouverts} onChange={setParPdv} />
           )}
         </>
       )}
@@ -410,7 +413,7 @@ export default function SuiviMensuel() {
 
 const taux = (realise: number, objectif: number | null) => (objectif ? (100 * realise) / objectif : null)
 
-type Filtre = 'tous' | 'avance' | 'retard' | 'sans'
+type Filtre = 'tous' | 'ajuster' | 'avance' | 'retard' | 'sans'
 type Tri = 'objectif' | 'reabo-haut' | 'reabo-bas' | 'recrut-haut' | 'recrut-bas'
 
 /** Avancement d'un point de vente : le pourcentage, une barre, et un repère là où il devrait être à ce jour. */
@@ -424,8 +427,27 @@ function Avancement({ realise, objectif, rythme }: { realise: number; objectif: 
         <i className={t >= 100 ? 'atteint' : enAvance ? 'avance' : 'retard'} style={{ width: `${Math.min(t, 100)}%` }} />
         {rythme > 0 && rythme < 1 && <b style={{ left: `${100 * rythme}%` }} />}
       </span>
-      <span>{Math.round(t)}&nbsp;%</span>
+      <span>{t > 300 ? '> 300' : Math.round(t)}&nbsp;%</span>
     </span>
+  )
+}
+
+const SIGNAL: Record<CodeSignal, { libelle: string; couleur: string; aide: string }> = {
+  TROP_BAS: { libelle: 'Objectif trop bas', couleur: 'ambre', aide: 'Le réalisé dépasse déjà l’objectif d’au moins la moitié : le mois de référence était creux.' },
+  SANS_OBJECTIF: { libelle: 'Sans objectif mais actif', couleur: 'ambre', aide: 'Rien le mois passé, donc un objectif de 0, mais le point de vente vend ce mois-ci.' },
+  TROP_HAUT: { libelle: 'Objectif trop haut', couleur: 'rouge', aide: 'Le point de vente fait moins du tiers de l’avancement du réseau : il s’est arrêté, ou son objectif est trop élevé.' },
+  REFERENCE_INHABITUELLE: { libelle: 'Mois de référence inhabituel', couleur: 'gris', aide: 'Le mois de référence est au moins trois fois au-dessus ou en dessous des mois d’avant.' },
+}
+const MESURE = { recrut: 'recrutements', reabo: 'réabonnements' } as const
+
+/** L'objectif retenu ; s'il a été ajusté, l'objectif calculé reste visible, barré. */
+function Objectif({ calcule, retenu, ajuste }: { calcule: number | null; retenu: number | null; ajuste: boolean }) {
+  if (retenu == null) return <strong>—</strong>
+  return (
+    <>
+      {ajuste && calcule != null && calcule !== retenu && <s className="objectif-calcule">{formatNombre.format(calcule)}</s>}
+      <strong className={ajuste ? 'objectif-ajuste' : undefined}>{formatNombre.format(retenu)}</strong>
+    </>
   )
 }
 
@@ -433,12 +455,13 @@ function Avancement({ realise, objectif, rythme }: { realise: number; objectif: 
  * L'objectif de chaque point de vente, selon la règle du classeur « calcul objectif » :
  * sa part dans le réalisé du mois précédent, appliquée à l'objectif global du mois.
  */
-function ObjectifsParPdv(props: { donnees: ObjectifsPdv; mois: string; saisit: boolean; importe: boolean; rythme: number; joursCouverts: number }) {
+function ObjectifsParPdv(props: { donnees: ObjectifsPdv; mois: string; saisit: boolean; importe: boolean; rythme: number; joursCouverts: number; onChange: (d: ObjectifsPdv) => void }) {
   const { donnees, mois, saisit, importe, rythme } = props
   const [recherche, setRecherche] = useState('')
   const [filtre, setFiltre] = useState<Filtre>('tous')
   const [tri, setTri] = useState<Tri>('objectif')
   const [volet, setVolet] = useState<'satellite' | 'tnt'>('satellite')
+  const [aAjuster, setAAjuster] = useState<ObjectifPdv | null>(null)
   const v = donnees[volet]
   const nomVolet = volet === 'satellite' ? 'satellite' : 'TNT'
   const reference = nomMois(donnees.mois_reference.slice(0, 7))
@@ -453,11 +476,15 @@ function ObjectifsParPdv(props: { donnees: ObjectifsPdv; mois: string; saisit: b
   const avecObjectif = donnees.points_de_vente.filter((p) => p[volet].objectif_reabo)
   const nbAvance = avecObjectif.filter(dansLeRythme).length
   const nbSans = donnees.points_de_vente.length - avecObjectif.length
+  const nbARevoir = donnees.points_de_vente.filter((p) => p[volet].signaux.length > 0).length
+  const nbAjustes = donnees.points_de_vente.filter((p) => p[volet].ajuste_recrut || p[volet].ajuste_reabo).length
+  // Ce que les points de vente portent ensemble, à comparer à l'objectif global.
+  const reparti = (sorte: 'recrut' | 'reabo') => donnees.points_de_vente.reduce((total, p) => total + (p[volet][`objectif_${sorte}`] ?? 0), 0)
 
   const cherche = recherche.trim().toLowerCase()
   const lignes = donnees.points_de_vente
     .filter((p) => !cherche || (p.nom ?? '').toLowerCase().includes(cherche) || p.numdist.includes(cherche) || (p.localite ?? '').toLowerCase().includes(cherche))
-    .filter((p) => (filtre === 'tous' ? true : filtre === 'sans' ? !p[volet].objectif_reabo : !!p[volet].objectif_reabo && dansLeRythme(p) === (filtre === 'avance')))
+    .filter((p) => (filtre === 'tous' ? true : filtre === 'ajuster' ? p[volet].signaux.length > 0 : filtre === 'sans' ? !p[volet].objectif_reabo : !!p[volet].objectif_reabo && dansLeRythme(p) === (filtre === 'avance')))
   // L'ordre reçu est celui du satellite : côté TNT, on reclasse sur le réalisé TNT du mois passé.
   if (tri === 'objectif' && volet === 'tnt') {
     lignes.sort((x, y) => y.tnt.reference_reabo - x.tnt.reference_reabo || y.tnt.reference_recrut - x.tnt.reference_recrut)
@@ -508,6 +535,16 @@ function ObjectifsParPdv(props: { donnees: ObjectifsPdv; mois: string; saisit: b
                 <br />
                 {reference} : {formatNombre.format(total)} réalisés
                 {v[`diviseur_${sorte}_est_objectif`] && diviseur != null ? ` sur un objectif de ${formatNombre.format(diviseur)}` : ''}
+                {objectif != null && (
+                  <>
+                    <br />
+                    réparti entre les points de vente : {formatNombre.format(reparti(sorte))}
+                    {reparti(sorte) !== objectif &&
+                      (reparti(sorte) < objectif
+                        ? ` — reste ${formatNombre.format(objectif - reparti(sorte))} à répartir`
+                        : ` — ${formatNombre.format(reparti(sorte) - objectif)} de plus que l’objectif`)}
+                  </>
+                )}
               </small>
             </div>
           )
@@ -546,6 +583,32 @@ function ObjectifsParPdv(props: { donnees: ObjectifsPdv; mois: string; saisit: b
         </p>
       )}
 
+      {nbARevoir > 0 && (
+        <p className="alerte ambre a-revoir-bandeau" role="status">
+          <strong>
+            {nbARevoir} objectif{nbARevoir > 1 ? 's' : ''} {nomVolet} à revoir.
+          </strong>{' '}
+          Le calcul part du seul mois de {reference} : un point de vente qui a eu un mois creux reçoit un objectif trop
+          bas, et inversement. Les lignes concernées sont colorées.{' '}
+          {saisit ? 'Le bouton « Ajuster » de chaque ligne corrige son objectif.' : 'Le responsable commercial peut ajuster ces objectifs.'}{' '}
+          {filtre !== 'ajuster' && (
+            <button type="button" className="lien" onClick={() => setFiltre('ajuster')}>
+              Voir ces points de vente
+            </button>
+          )}
+        </p>
+      )}
+      {nbAjustes > 0 && (
+        <p className="muet petit-texte">
+          {nbAjustes} objectif{nbAjustes > 1 ? 's' : ''} ajusté{nbAjustes > 1 ? 's' : ''} à la main : l’objectif calculé reste affiché, barré.
+        </p>
+      )}
+      {donnees.mois_de_comparaison.length === 0 && !sansObjectif && (
+        <p className="muet petit-texte">
+          Pour signaler un mois de référence inhabituel dès le début du mois, importez aussi le mois d’avant{' '}
+          {reference} (en entier, comme rapport d’historique).
+        </p>
+      )}
       <div className="filtres">
         <input
           type="search"
@@ -560,6 +623,11 @@ function ObjectifsParPdv(props: { donnees: ObjectifsPdv; mois: string; saisit: b
               <button className={filtre === 'tous' ? 'actif' : undefined} onClick={() => setFiltre('tous')}>
                 Tous ({donnees.points_de_vente.length})
               </button>
+              {nbARevoir > 0 && (
+                <button className={filtre === 'ajuster' ? 'actif' : undefined} onClick={() => setFiltre('ajuster')}>
+                  À ajuster ({nbARevoir})
+                </button>
+              )}
               <button className={filtre === 'avance' ? 'actif' : undefined} onClick={() => setFiltre('avance')}>
                 Dans le rythme ({nbAvance})
               </button>
@@ -615,7 +683,7 @@ function ObjectifsParPdv(props: { donnees: ObjectifsPdv; mois: string; saisit: b
                 </thead>
                 <tbody>
                   {lignesPage.map((p) => (
-                    <tr key={p.numdist}>
+                    <tr key={p.numdist} className={p[volet].signaux.length > 0 ? `a-revoir ${p[volet].signaux.some((s) => s.code === 'TROP_HAUT') ? 'rouge' : ''}` : undefined}>
                       <td data-libelle="Nom">
                         {p.pdv_id ? <Lien to={`/points-de-vente/${p.pdv_id}`}>{p.nom}</Lien> : <strong>{p.nom ?? p.numdist}</strong>}
                         <div className="muet petit-texte">
@@ -623,12 +691,31 @@ function ObjectifsParPdv(props: { donnees: ObjectifsPdv; mois: string; saisit: b
                           {p.localite ? ` · ${p.localite}` : ''}
                           {p.pdv_id ? '' : ' · absent de la liste'}
                         </div>
+                        {(p[volet].signaux.length > 0 || p.ajustement || saisit) && (
+                          <div className="signaux">
+                            {p[volet].signaux.map((s) => (
+                              <span key={s.code + s.mesure} className={`pastille ${SIGNAL[s.code].couleur}`} title={SIGNAL[s.code].aide}>
+                                {SIGNAL[s.code].libelle} · {MESURE[s.mesure]}
+                              </span>
+                            ))}
+                            {p.ajustement && (p[volet].ajuste_recrut || p[volet].ajuste_reabo) && (
+                              <span className="muet petit-texte">
+                                Ajusté{p.ajustement.par ? ` par ${p.ajustement.par}` : ''} le {formatDate.format(new Date(p.ajustement.le))} : «&nbsp;{p.ajustement.motif}&nbsp;»
+                              </span>
+                            )}
+                            {saisit && !sansObjectif && (
+                              <button type="button" className="bouton discret petit" onClick={() => setAAjuster(p)}>
+                                {p.ajustement ? 'Modifier l’ajustement' : 'Ajuster'}
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td data-libelle={`Recrutements ${reference}`} className="nombre debut-groupe">
                         {formatNombre.format(p[volet].reference_recrut)}
                       </td>
                       <td data-libelle="Objectif recrutements" className="nombre">
-                        <strong>{valeur(p[volet].objectif_recrut) || '—'}</strong>
+                        <Objectif calcule={p[volet].calcule_recrut} retenu={p[volet].objectif_recrut} ajuste={p[volet].ajuste_recrut} />
                       </td>
                       <td data-libelle="Recrutements réalisés" className="nombre">
                         {formatNombre.format(p[volet].realise_recrut)}
@@ -640,7 +727,7 @@ function ObjectifsParPdv(props: { donnees: ObjectifsPdv; mois: string; saisit: b
                         {formatNombre.format(p[volet].reference_reabo)}
                       </td>
                       <td data-libelle="Objectif réabonnements" className="nombre">
-                        <strong>{valeur(p[volet].objectif_reabo) || '—'}</strong>
+                        <Objectif calcule={p[volet].calcule_reabo} retenu={p[volet].objectif_reabo} ajuste={p[volet].ajuste_reabo} />
                       </td>
                       <td data-libelle="Réabonnements réalisés" className="nombre">
                         {formatNombre.format(p[volet].realise_reabo)}
@@ -679,7 +766,117 @@ function ObjectifsParPdv(props: { donnees: ObjectifsPdv; mois: string; saisit: b
           )}
         </Pagine>
       )}
+      {aAjuster && (
+        <FormulaireAjustement
+          pdv={aAjuster}
+          mois={mois}
+          reference={reference}
+          onFermer={() => setAAjuster(null)}
+          onEnregistre={(d) => {
+            setAAjuster(null)
+            props.onChange(d)
+          }}
+        />
+      )}
     </section>
+  )
+}
+
+const CHAMPS_AJUSTEMENT = [
+  { cle: 'recrut_sat', volet: 'satellite', sorte: 'recrut', libelle: 'Recrutements satellite' },
+  { cle: 'reabo_sat', volet: 'satellite', sorte: 'reabo', libelle: 'Réabonnements satellite' },
+  { cle: 'recrut_tnt', volet: 'tnt', sorte: 'recrut', libelle: 'Recrutements TNT' },
+  { cle: 'reabo_tnt', volet: 'tnt', sorte: 'reabo', libelle: 'Réabonnements TNT' },
+] as const
+
+/** Le responsable commercial corrige l'objectif d'un point de vente pour le mois ; un champ vide garde le calcul. */
+function FormulaireAjustement(props: { pdv: ObjectifPdv; mois: string; reference: string; onFermer: () => void; onEnregistre: (d: ObjectifsPdv) => void }) {
+  const { pdv } = props
+  const [saisie, setSaisie] = useState<Record<string, string>>(() =>
+    Object.fromEntries(CHAMPS_AJUSTEMENT.map((c) => [c.cle, pdv[c.volet][`ajuste_${c.sorte}`] ? String(pdv[c.volet][`objectif_${c.sorte}`] ?? '') : ''])),
+  )
+  const [motif, setMotif] = useState(pdv.ajustement?.motif ?? '')
+  const [erreur, setErreur] = useState('')
+  const [envoi, setEnvoi] = useState(false)
+  const chemin = `/api/suivi-mensuel/${props.mois}/points-de-vente/${encodeURIComponent(pdv.numdist)}/objectif`
+
+  async function envoyer(method: 'PUT' | 'DELETE', body?: unknown) {
+    setEnvoi(true)
+    setErreur('')
+    try {
+      props.onEnregistre(await api<ObjectifsPdv>(chemin, { method, body }))
+    } catch (err) {
+      setErreur(messageErreur(err))
+      setEnvoi(false)
+    }
+  }
+
+  function enregistrer(e: FormEvent) {
+    e.preventDefault()
+    const valeurs = Object.fromEntries(CHAMPS_AJUSTEMENT.map((c) => [c.cle, saisie[c.cle].trim() === '' ? null : Number(saisie[c.cle])]))
+    if (Object.values(valeurs).every((x) => x == null)) {
+      setErreur('Saisissez au moins un objectif. Un champ laissé vide garde l’objectif calculé.')
+      return
+    }
+    void envoyer('PUT', { ...valeurs, motif: motif.trim() })
+  }
+
+  return (
+    <Modale titre={`Ajuster l’objectif de ${pdv.nom ?? pdv.numdist}`} onFermer={() => (envoi ? undefined : props.onFermer())}>
+      <form onSubmit={enregistrer}>
+        <p className="muet">
+          Objectif de {nomMois(props.mois)} pour ce point de vente (n° {pdv.numdist}). Laissez vide pour garder
+          l’objectif calculé. L’objectif global du mois ne change pas.
+        </p>
+        <div className="grille-objectifs">
+          {CHAMPS_AJUSTEMENT.map((c, i) => {
+            const x = pdv[c.volet]
+            const calcule = x[`calcule_${c.sorte}`]
+            return (
+              <label className="champ" key={c.cle}>
+                {c.libelle}
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={10000000}
+                  step={1}
+                  autoFocus={i === 0}
+                  value={saisie[c.cle]}
+                  placeholder={calcule == null ? 'pas d’objectif' : `calculé : ${formatNombre.format(calcule)}`}
+                  onChange={(e) => setSaisie({ ...saisie, [c.cle]: e.target.value })}
+                />
+                <span className="aide">
+                  {props.reference} : {formatNombre.format(x[`reference_${c.sorte}`])} · ce mois-ci : {formatNombre.format(x[`realise_${c.sorte}`])}
+                </span>
+              </label>
+            )
+          })}
+        </div>
+        <label className="champ">
+          Motif de l’ajustement
+          <input type="text" required minLength={3} maxLength={300} value={motif} placeholder="Exemple : mois de novembre creux, fermeture de deux semaines" onChange={(e) => setMotif(e.target.value)} />
+        </label>
+        {erreur && (
+          <p className="alerte" role="alert">
+            {erreur}
+          </p>
+        )}
+        <div className="modale-actions">
+          {pdv.ajustement && (
+            <button type="button" className="bouton discret" disabled={envoi} onClick={() => void envoyer('DELETE')}>
+              Revenir au calcul
+            </button>
+          )}
+          <button type="button" className="bouton discret" disabled={envoi} onClick={props.onFermer}>
+            Annuler
+          </button>
+          <button type="submit" className="bouton" disabled={envoi}>
+            {envoi ? 'Enregistrement…' : 'Enregistrer'}
+          </button>
+        </div>
+      </form>
+    </Modale>
   )
 }
 

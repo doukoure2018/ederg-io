@@ -145,6 +145,24 @@ class ObjectifMensuel(Base):
     modifie_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant, onupdate=maintenant)
 
 
+class ObjectifPdvAjuste(Base):
+    """Objectif d'un point de vente corrigé à la main pour un mois. Une colonne vide = l'objectif calculé est gardé."""
+
+    __tablename__ = "objectifs_pdv"
+    __table_args__ = (UniqueConstraint("mois", "numdist", name="uq_objectifs_pdv_mois_numdist"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    mois: Mapped[date] = mapped_column(Date)  # toujours le 1er du mois
+    numdist: Mapped[str] = mapped_column(String(20))
+    recrut_sat: Mapped[int | None] = mapped_column(Integer)
+    reabo_sat: Mapped[int | None] = mapped_column(Integer)
+    recrut_tnt: Mapped[int | None] = mapped_column(Integer)
+    reabo_tnt: Mapped[int | None] = mapped_column(Integer)
+    motif: Mapped[str] = mapped_column(String(300))
+    ajuste_par_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.id", ondelete="SET NULL"))
+    modifie_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=maintenant, onupdate=maintenant)
+
+
 class EtatDecodeur(str, enum.Enum):
     """Un décodeur n'est connu par son numéro qu'à partir du scan d'une commande.
 
