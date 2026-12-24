@@ -242,8 +242,9 @@ def test_fichiers_refuses(client, logistique):
 def test_periodes_qui_se_chevauchent(client, logistique, stock):
     importer(client, logistique, JOUR)
     semaine = JOUR.replace("du 21/12/2026 au 21/12/2026".encode(), "du 20/12/2026 au 26/12/2026".encode())
+    # Les lignes de cette semaine sont toutes du 21, déjà importé : il ne reste rien de nouveau.
     r = importer(client, logistique, semaine, simulation=True, attendu=409)
-    assert r["detail"]["code"] == "PERIODE_EN_CONFLIT"
+    assert r["detail"]["code"] == "DEJA_IMPORTE"
 
 
 def test_acces_reserve(client, logistique):

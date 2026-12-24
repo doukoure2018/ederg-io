@@ -1,5 +1,5 @@
 import hashlib
-from datetime import date
+from datetime import date, timedelta
 from collections import Counter
 
 from fastapi import APIRouter, Form, UploadFile
@@ -22,7 +22,7 @@ from app.models import (
     Utilisateur,
     maintenant,
 )
-from app.rapport import RapportLu, analyser, est_tnt
+from app.rapport import RapportLu, analyser, est_tnt, sans_les_jours
 from app.stock_pdv import ventes_sur_depart
 from app.schemas import (
     ImportBilan,
@@ -235,17 +235,34 @@ async def importer(
         )
         .with_for_update()
     ).all()
-    ancien = next((a for a in actifs if (a.date_debut, a.date_fin) == (rapport.date_debut, rapport.date_fin)), None)
-    autres = [a for a in actifs if a is not ancien]
-    if autres:
-        periodes = ", ".join(_periode(a) for a in sorted(autres, key=lambda a: a.date_debut)[:4])
+    # Un même jour n'est importé qu'une fois. Les semaines de Canal+ vont du lundi au dimanche et chevauchent
+    # les mois : les jours déjà couverts par un autre rapport sont laissés de côté, le reste est importé.
+    jours = {rapport.date_debut + timedelta(days=n) for n in range((rapport.date_fin - rapport.date_debut).days + 1)}
+
+    def restants(sauf: ImportRapport | None) -> set[date]:
+        return {j for j in jours if not any(a.date_debut <= j <= a.date_fin for a in actifs if a is not sauf)}
+
+    # Réimport d'un rapport déjà réduit : c'est l'import dont la période est ce qui reste sans lui.
+    ancien = next(
+        (a for a in actifs if restants(a) and (min(restants(a)), max(restants(a))) == (a.date_debut, a.date_fin)), None
+    )
+    a_importer = restants(ancien)
+    jours_ecartes = sorted(jours - a_importer)
+    lignes_lues = len(rapport.lignes)
+    if not a_importer:
         raise erreur(
             409,
-            "PERIODE_EN_CONFLIT",
-            f"Le rapport du {_periode(rapport)} couvre des jours déjà importés ({periodes}"
-            f"{'…' if len(autres) > 4 else ''}). Un même jour n'est importé qu'une fois : importez un rapport "
-            "qui ne couvre que les jours manquants, ou faites annuler ces rapports par la logistique.",
+            "DEJA_IMPORTE",
+            f"Tous les jours du rapport du {_periode(rapport)} sont déjà importés. Le même jour n'est pas importé deux fois.",
         )
+    if jours_ecartes:
+        rapport = sans_les_jours(rapport, set(jours_ecartes), min(a_importer), max(a_importer))
+        if not rapport.lignes:
+            raise erreur(
+                409,
+                "DEJA_IMPORTE",
+                "Toutes les lignes de ce rapport concernent des jours déjà importés : il n'y a rien de nouveau à importer.",
+            )
     gestionnaire = acteur.role in (Role.ADMIN.value, Role.LOGISTIQUE.value)
     auteur_ancien = db.scalar(select(Utilisateur.nom).where(Utilisateur.id == ancien.importe_par_id)) if ancien else None
     if ancien and (not gestionnaire or (not simulation and not remplacer)):
@@ -355,6 +372,8 @@ async def importer(
         pdvs_inconnus=_pdvs_inconnus(db, rapport),
         remplace=remplace,
         remplacement_autorise=gestionnaire,
+        jours_ecartes=jours_ecartes,
+        lignes_ecartees=lignes_lues - len(rapport.lignes),
         # Proposé seulement quand un stock est déjà suivi : sans stock, tout rapport est sans effet de toute façon.
         anterieur_au_suivi=suivi is not None and anterieur,
         historique=historique,
@@ -371,6 +390,7 @@ async def importer(
             {
                 "periode": _periode(rapport), "lignes": bilan.lignes, "ecarts": import_.nb_ecarts,
                 "remplace": bool(ancien), "historique": historique,
+                "jours_ecartes": [j.isoformat() for j in jours_ecartes],
             },
         )
         db.commit()

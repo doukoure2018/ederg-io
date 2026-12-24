@@ -345,6 +345,9 @@ class ImportBilan(BaseModel):
     remplace: ImportRemplace | None
     # Vrai si ce profil peut remplacer un rapport déjà importé (logistique, administrateur).
     remplacement_autorise: bool = True
+    # Jours du fichier déjà couverts par un autre rapport : leurs lignes ne sont pas importées.
+    jours_ecartes: list[date] = []
+    lignes_ecartees: int = 0
     # Toute la période est antérieure au suivi du stock : le rapport peut être importé en historique.
     anterieur_au_suivi: bool = False
     historique: bool = False

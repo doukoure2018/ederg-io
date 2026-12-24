@@ -117,13 +117,36 @@ def test_rapport_hebdomadaire_reparti_jour_par_jour(client, logistique):
     perf = client.get("/api/performances", headers=logistique, params={"du": LUNDI.replace(day=2), "au": LUNDI.replace(day=3)}).json()
     assert (perf["recrutements"], perf["reabonnements"], len(perf["jours_couverts"])) == (3, 2, 2)
 
-    # Un jour de cette semaine ne peut pas être importé une seconde fois, ni une semaine qui la chevauche.
+    # Un jour de cette semaine ne peut pas être importé une seconde fois.
     seul = rapport(recrue("100", "PDV CENT", "9009", B, jour=j(3)), jour=j(3))
-    assert importer(client, logistique, seul, attendu=409)["detail"]["code"] == "PERIODE_EN_CONFLIT"
-    assert importer(client, logistique, hebdomadaire([reabo("100", "PDV CENT", "7", j(8))], 5, 11), attendu=409)["detail"]["code"] == "PERIODE_EN_CONFLIT"
-    # La semaine suivante passe.
-    importer(client, logistique, hebdomadaire([reabo("100", "PDV CENT", "7", j(8))], 8, 14))
-    assert client.get(f"/api/suivi-mensuel/{MOIS_REFERENCE}", headers=logistique).json()["jours_importes"] == 14
+    assert importer(client, logistique, seul, attendu=409)["detail"]["code"] == "DEJA_IMPORTE"
+
+    # Un rapport à cheval (du 5 au 11) est accepté : ses jours déjà couverts (5, 6, 7) sont laissés de côté.
+    cheval = hebdomadaire(
+        [reabo("100", "PDV CENT", "7001", j(7)), *recrue("100", "PDV CENT", "9001", "24410000000101", jour=j(6)),
+         reabo("100", "PDV CENT", "7100", j(8)), reabo("200", "PDV DEUX", "7101", j(11))],
+        5, 11,
+    )
+    apercu = importer(client, logistique, cheval, simulation=True)
+    assert apercu["jours_ecartes"] == [LUNDI.replace(day=n).isoformat() for n in (5, 6, 7)]
+    assert (apercu["date_debut"], apercu["date_fin"], apercu["lignes"], apercu["lignes_ecartees"], apercu["recrutements"]) == (
+        LUNDI.replace(day=8).isoformat(), LUNDI.replace(day=11).isoformat(), 2, 4, 0,
+    )
+    nouveau = importer(client, logistique, cheval)["import_id"]
+    suivi = client.get(f"/api/suivi-mensuel/{MOIS_REFERENCE}", headers=logistique).json()
+    # Rien n'est compté deux fois : la première semaine garde ses chiffres, la suite s'ajoute.
+    assert (suivi["jours_importes"], suivi["realise"]["recrut_sat"], suivi["realise"]["reabo_sat"]) == (11, 4, 7)
+    # Le même fichier une seconde fois : la logistique peut le remplacer, il reste réduit aux mêmes jours.
+    encore = importer(client, logistique, cheval, simulation=True)
+    assert encore["remplace"]["id"] == nouveau and encore["jours_ecartes"] == apercu["jours_ecartes"]
+    importer(client, logistique, cheval, remplacer=True)
+    assert client.get(f"/api/suivi-mensuel/{MOIS_REFERENCE}", headers=logistique).json()["realise"]["reabo_sat"] == 7
+
+    # Un jour isolé au milieu d'une semaine : seuls les jours qui l'entourent sont importés.
+    importer(client, logistique, rapport([reabo("100", "PDV CENT", "7200", j(14))], jour=j(14)))
+    milieu = importer(client, logistique, hebdomadaire([reabo("100", "PDV CENT", "7201", j(13)), reabo("100", "PDV CENT", "7200", j(14)), reabo("100", "PDV CENT", "7202", j(15))], 12, 16))
+    assert (milieu["jours_ecartes"], milieu["lignes"]) == ([LUNDI.replace(day=14).isoformat()], 2)
+    assert client.get(f"/api/suivi-mensuel/{MOIS_REFERENCE}", headers=logistique).json()["realise"]["reabo_sat"] == 10
 
 
 def test_objectifs_par_point_de_vente(client, logistique):

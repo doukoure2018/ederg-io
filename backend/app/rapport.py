@@ -182,6 +182,20 @@ def analyser(tableau: list[list[str]]) -> RapportLu:
     return rapport
 
 
+def jour_de(ligne: LigneRapport, debut: date, fin: date) -> date:
+    """Le jour d'une ligne : celui de l'opération, borné à la période du rapport ; sans heure, le premier jour."""
+    jour = ligne.date_mouvement.date() if ligne.date_mouvement else debut
+    return min(max(jour, debut), fin)
+
+
+def sans_les_jours(rapport: RapportLu, exclus: set[date], debut: date, fin: date) -> RapportLu:
+    """Le même rapport, réduit à la période donnée et privé des lignes des jours déjà importés par ailleurs."""
+    lignes = [l for l in rapport.lignes if jour_de(l, rapport.date_debut, rapport.date_fin) not in exclus]
+    reduit = RapportLu(date_debut=debut, date_fin=fin, distributeur=rapport.distributeur, lignes=lignes)
+    reduit.recrues = _recrues(lignes)
+    return reduit
+
+
 def _recrues(lignes: list[LigneRapport]) -> list[Recrue]:
     """Un recrutement = les lignes CREAT d'un même abonné pour une même carte (offre, taxe, terminal)."""
     recrues: dict[tuple[str, str, bool], Recrue] = {}

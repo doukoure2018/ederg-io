@@ -5,6 +5,7 @@ import {
   api,
   formatDate,
   formatNombre,
+  jour,
   EXPLICATION_ECART,
   LIBELLE_ECART,
   messageErreur,
@@ -245,6 +246,16 @@ function ImportRapportModale(props: { onFermer: () => void; onImporte: (id: numb
             Rapport du <strong>{periode(apercu)}</strong>
             {apercu.distributeur && <> · distributeur {apercu.distributeur}</>}. Rien n’est encore écrit.
           </p>
+          {apercu.jours_ecartes.length > 0 && (
+            <p className="alerte ambre" role="status">
+              <strong>
+                {apercu.jours_ecartes.length} jour{apercu.jours_ecartes.length > 1 ? 's' : ''} de ce fichier{' '}
+                {apercu.jours_ecartes.length > 1 ? 'sont déjà importés' : 'est déjà importé'} ({apercu.jours_ecartes.map(jour).join(', ')}).
+              </strong>{' '}
+              {apercu.jours_ecartes.length > 1 ? 'Ils sont laissés' : 'Il est laissé'} de côté : {formatNombre.format(apercu.lignes_ecartees)} ligne(s)
+              ignorée(s), rien n’est compté deux fois. Seule la période du {periode(apercu)} est importée.
+            </p>
+          )}
           {apercu.remplace && (
             <p className="alerte ambre">
               Ce rapport a déjà été importé le {formatDate.format(new Date(apercu.remplace.importe_le))}

@@ -215,6 +215,9 @@ export interface ImportBilan {
   pdvs_inconnus: { numero: string; nom: string | null; lignes: number; recrutements: number }[]
   remplace: { id: number; nom_fichier: string | null; importe_le: string; importe_par: string | null; identique: boolean } | null
   remplacement_autorise: boolean
+  /** Jours du fichier déjà couverts par un autre rapport : leurs lignes ne sont pas importées. */
+  jours_ecartes: string[]
+  lignes_ecartees: number
   /** Toute la période est antérieure au suivi du stock : l'import en historique est proposé. */
   anterieur_au_suivi: boolean
   historique: boolean
